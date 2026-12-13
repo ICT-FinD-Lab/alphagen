@@ -67,7 +67,9 @@ export type Catalog = {
 
 export type ParamDef = {
   key: string; label: string; type: string; default: any; desc: string
-  required?: boolean; options?: string[]; min?: number; max?: number; step?: number
+  required?: boolean; options?: string[]; option_labels?: Record<string, string>
+  showWhen?: Record<string, any[]>
+  min?: number; max?: number; step?: number
 }
 
 export type MethodDef = {

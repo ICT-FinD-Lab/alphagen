@@ -79,6 +79,40 @@ POOL_TYPES = [
     {"key": "MeanStdAlphaPool", "name": "均值-标准差因子池", "desc": "用标准化组合收益作为优化目标"},
 ]
 
+# 策略网络选项（"换脑子"）：lstm / transformer / decoder
+POLICY_OPTIONS = [
+    {"value": "lstm", "label": "LSTM（默认，快而稳）"},
+    {"value": "transformer", "label": "Transformer 编码器（注意力，表达力强）"},
+    {"value": "decoder", "label": "Transformer 解码器式（可对比实验）"},
+]
+
+# 两个 RL 方法共用的网络参数。showWhen 控制前端条件显示：
+# n_head / d_ffn 仅在非 lstm 时显示。
+NETWORK_PARAMS = [
+    {"key": "policy", "label": "策略网络(换脑子)", "type": "select",
+     "options": [o["value"] for o in POLICY_OPTIONS],
+     "option_labels": {o["value"]: o["label"] for o in POLICY_OPTIONS},
+     "default": "lstm",
+     "desc": "替换 PPO 的特征提取网络；动作屏蔽/因子池/PPO 逻辑完全不变。transformer/decoder 更吃数据和算力。"},
+    {"key": "n_layers", "label": "网络层数", "type": "int",
+     "default": 2, "min": 1, "max": 8, "step": 1,
+     "desc": "LSTM/Transformer 堆叠层数。层数越多表达力越强但越慢。"},
+    {"key": "d_model", "label": "隐藏维度 d_model", "type": "int",
+     "default": 128, "min": 16, "max": 512, "step": 16,
+     "desc": "token 嵌入与隐藏层维度。选 transformer/decoder 时须能被 n_head 整除。"},
+    {"key": "n_head", "label": "注意力头数", "type": "int",
+     "default": 4, "min": 1, "max": 16, "step": 1,
+     "showWhen": {"policy": ["transformer", "decoder"]},
+     "desc": "仅 transformer/decoder 使用；d_model 必须能被它整除。"},
+    {"key": "d_ffn", "label": "前馈层维度 d_ffn", "type": "int",
+     "default": 256, "min": 32, "max": 2048, "step": 32,
+     "showWhen": {"policy": ["transformer", "decoder"]},
+     "desc": "仅 transformer/decoder 使用；Transformer 前馈网络的隐藏维度。"},
+    {"key": "dropout", "label": "Dropout", "type": "float",
+     "default": 0.1, "min": 0, "max": 0.5, "step": 0.05,
+     "desc": "随机失活比例，抑制过拟合；层数=1 时 LSTM 会忽略该值。"},
+]
+
 # ---------------------------------------------------------------------------
 # 2. 训练方法及其全部参数。每个参数:
 #    key,label,type(int/float/bool/str/select),default,description, [options/min/max/step]
@@ -100,7 +134,7 @@ METHODS: List[Dict[str, Any]] = [
             {"key": "train_end", "label": "训练截止日", "type": "str", "default": "2023-12-31", "desc": "按时间切分训练集"},
             {"key": "oos_start", "label": "样本外起始日", "type": "str", "default": "2024-01-01", "desc": "训练/样本外严格时间隔离"},
             {"key": "seed", "label": "随机种子", "type": "int", "default": 0, "min": 0, "max": 99999, "step": 1, "desc": "固定随机性便于复现"},
-        ],
+        ] + NETWORK_PARAMS,
     },
     {
         "key": "rl_harla",
@@ -118,7 +152,7 @@ METHODS: List[Dict[str, Any]] = [
             {"key": "use_llm", "label": "启用LLM(HARLA)", "type": "bool", "default": False, "desc": "训练中周期性调用大模型改因子"},
             {"key": "drop_rl_n", "label": "LLM前淘汰数", "type": "int", "default": 10, "min": 1, "max": 50, "step": 1, "desc": "调用LLM前丢弃最差的N条因子"},
             {"key": "llm_every_n_steps", "label": "LLM调用间隔(步)", "type": "int", "default": 25000, "min": 1000, "max": 200000, "step": 1000, "desc": "每N步调用一次LLM"},
-        ],
+        ] + NETWORK_PARAMS,
     },
     {
         "key": "llm_only",
@@ -208,6 +242,7 @@ CATALOG = {
     "constants": CONSTANTS,
     "global_config": GLOBAL_CONFIG,
     "pool_types": POOL_TYPES,
+    "policy_options": POLICY_OPTIONS,
     "methods": METHODS,
     "backtest_params": BACKTEST_PARAMS,
     "expression_presets": EXPRESSION_PRESETS,

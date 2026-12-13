@@ -14,7 +14,7 @@ from alphagen.data.expression import *
 from alphagen.data.parser import ExpressionParser
 from alphagen.models.linear_alpha_pool import LinearAlphaPool, MseAlphaPool
 from alphagen.rl.env.wrapper import AlphaEnv
-from alphagen.rl.policy import LSTMSharedNet
+from alphagen.rl.policy import build_features_extractor, POLICY_NETWORKS
 from alphagen.utils import reseed_everything, get_logger
 from alphagen.rl.env.core import AlphaEnvCore
 from alphagen_qlib.calculator import QLibStockDataCalculator
@@ -164,7 +164,13 @@ def run_single_experiment(
     use_llm: bool = False,
     llm_every_n_steps: int = 25_000,
     drop_rl_n: int = 5,
-    llm_replace_n: int = 3
+    llm_replace_n: int = 3,
+    policy: str = "lstm",
+    n_layers: int = 2,
+    d_model: int = 128,
+    n_head: int = 4,
+    d_ffn: int = 256,
+    dropout: float = 0.1,
 ):
     reseed_everything(seed)
     initialize_qlib("~/.qlib/qlib_data/cn_data")
@@ -249,18 +255,18 @@ def run_single_experiment(
         llm_every_n_steps=llm_every_n_steps,
         drop_rl_n=drop_rl_n
     )
+    policy_key = (policy or "lstm").lower()
+    if policy_key not in POLICY_NETWORKS:
+        raise ValueError(f"未知策略网络 {policy!r}，可选: {list(POLICY_NETWORKS.keys())}")
+    print(f"[policy] 使用策略网络: {policy_key} — {POLICY_NETWORKS[policy_key]['desc']}")
+    policy_kwargs = build_features_extractor(
+        policy=policy_key, device=device, n_layers=n_layers, d_model=d_model,
+        n_head=n_head, d_ffn=d_ffn, dropout=dropout,
+    )
     model = MaskablePPO(
         "MlpPolicy",
         env,
-        policy_kwargs=dict(
-            features_extractor_class=LSTMSharedNet,
-            features_extractor_kwargs=dict(
-                n_layers=2,
-                d_model=128,
-                dropout=0.1,
-                device=device,
-            ),
-        ),
+        policy_kwargs=policy_kwargs,
         gamma=1.,
         ent_coef=0.01,
         batch_size=128,
@@ -283,7 +289,13 @@ def main(
     use_llm: bool = False,
     drop_rl_n: int = 10,
     steps: Optional[int] = None,
-    llm_every_n_steps: int = 25000
+    llm_every_n_steps: int = 25000,
+    policy: str = "lstm",
+    n_layers: int = 2,
+    d_model: int = 128,
+    n_head: int = 4,
+    d_ffn: int = 256,
+    dropout: float = 0.1,
 ):
     """
     :param random_seeds: Random seeds
@@ -312,7 +324,13 @@ def main(
             alphagpt_init=alphagpt_init,
             drop_rl_n=drop_rl_n,
             use_llm=use_llm,
-            llm_every_n_steps=llm_every_n_steps
+            llm_every_n_steps=llm_every_n_steps,
+            policy=policy,
+            n_layers=n_layers,
+            d_model=d_model,
+            n_head=n_head,
+            d_ffn=d_ffn,
+            dropout=dropout,
         )
 
 

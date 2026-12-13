@@ -1,5 +1,8 @@
 import gymnasium as gym
 import math
+from typing import Any, Dict
+
+import torch
 import torch.nn.functional as F
 from stable_baselines3.common.torch_layers import BaseFeaturesExtractor
 from torch import nn
@@ -149,3 +152,72 @@ class Decoder(BaseFeaturesExtractor):
         res = self._pos_enc(res)                                    # (bs, len, d_model)
         res = self._decoder(res, src_key_padding_mask=pad_mask)     # (bs, len, d_model)
         return res.mean(dim=1)                                      # (bs, d_model)
+
+
+# ---------------------------------------------------------------------------
+# 策略网络“换脑子”工厂：按名称构建 MaskablePPO 的 policy_kwargs。
+# 三个网络都定义在上面，这里只做统一选择和参数装配。
+# ---------------------------------------------------------------------------
+POLICY_NETWORKS = {
+    "lstm": {
+        "class": LSTMSharedNet,
+        "desc": "LSTM 循环网络（原论文默认）：参数少、训练快，内置时序归纳偏置",
+        "tunable": ["n_layers", "d_model", "dropout"],
+    },
+    "transformer": {
+        "class": TransformerSharedNet,
+        "desc": "Transformer 编码器：自注意力捕捉长程依赖，表达力更强但更吃数据",
+        "tunable": ["n_layers", "d_model", "n_head", "d_ffn", "dropout"],
+    },
+    "decoder": {
+        "class": Decoder,
+        "desc": "Transformer 解码器式编码器（带 LayerNorm）：另一种注意力结构，可对比实验",
+        "tunable": ["n_layers", "d_model", "n_head", "d_ffn", "dropout"],
+    },
+}
+
+
+def build_features_extractor(
+    policy: str = "lstm",
+    device: "torch.device" = None,
+    n_layers: int = 2,
+    d_model: int = 128,
+    n_head: int = 4,
+    d_ffn: int = 256,
+    dropout: float = 0.1,
+) -> Dict[str, Any]:
+    """返回一个可直接塞进 MaskablePPO(...) 的 policy_kwargs 字典。
+
+    policy : "lstm" | "transformer" | "decoder"（大小写不敏感）
+    """
+    name = (policy or "lstm").lower()
+    if name not in POLICY_NETWORKS:
+        raise ValueError(
+            f"未知策略网络 {policy!r}，可选: {list(POLICY_NETWORKS.keys())}"
+        )
+    if device is None:
+        device = torch.device("cpu")
+
+    common = dict(d_model=int(d_model), dropout=float(dropout), device=device)
+    if name == "lstm":
+        net_kwargs = dict(n_layers=int(n_layers), **common)
+    elif name == "transformer":
+        net_kwargs = dict(
+            n_encoder_layers=int(n_layers), n_head=int(n_head), d_ffn=int(d_ffn), **common
+        )
+    else:  # decoder
+        net_kwargs = dict(
+            n_layers=int(n_layers), n_head=int(n_head), d_ffn=int(d_ffn), **common
+        )
+
+    # MultiheadAttention 要求 d_model 能被 n_head 整除
+    if name in ("transformer", "decoder") and int(d_model) % max(1, int(n_head)) != 0:
+        raise ValueError(
+            f"d_model({d_model}) 必须能被 n_head({n_head}) 整除，否则多头注意力会报错"
+        )
+
+    return dict(
+        features_extractor_class=POLICY_NETWORKS[name]["class"],
+        features_extractor_kwargs=net_kwargs,
+    )
+

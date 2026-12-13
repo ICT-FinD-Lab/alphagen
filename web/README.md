@@ -40,6 +40,21 @@ cd web/frontend && pnpm install && pnpm run dev
 | **方法对比** | 4+1 种方法的 IC/RankIC、速度、数据依赖、优劣势矩阵 |
 | **设置与状态** | config.py 全局配置、默认算子集合、依赖状态、设备信息 |
 
+## 策略网络"换脑子"（RL 因子挖掘）
+
+RL 方法的 PPO 特征提取网络可一键切换，动作屏蔽 / 因子池 / PPO 训练逻辑完全不变，只换"大脑"结构：
+
+| 选项 | 网络类 | 特点 |
+|---|---|---|
+| `lstm`（默认） | `LSTMSharedNet` | 原论文默认，参数少、训练快，内置时序归纳偏置 |
+| `transformer` | `TransformerSharedNet` | 自注意力捕捉长程依赖，表达力强，更吃数据与算力 |
+| `decoder` | `Decoder` | Transformer 解码器式编码器（带 LayerNorm），可做对比实验 |
+
+- 在**因子挖掘页 → 参数配置 → 策略网络(换脑子)** 下拉选择；选 `transformer`/`decoder` 时会额外展开"注意力头数 n_head / 前馈维度 d_ffn"。
+- 可调超参：`n_layers`（层数）、`d_model`（隐藏维度）、`n_head`（头数）、`d_ffn`（前馈维度）、`dropout`。约束：`d_model` 必须能被 `n_head` 整除。
+- 工厂函数在 `alphagen/rl/policy.py:build_features_extractor`；`single_asset/train.py` 与 `scripts/rl.py` 均已接入 `--policy` 命令行参数。
+- 后端已实测三种网络均可构造并完成小步训练；切换仅影响网络，不影响 IC 评价与因子池去重逻辑。
+
 ## 数据来源
 
 - 元数据（算子/字段/参数定义）来自 `web/api/catalog.py`，逐一对照后端源码整理

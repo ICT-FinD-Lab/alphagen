@@ -420,6 +420,18 @@ def _resolve_split(data_path: str, train_end: str, oos_start: str) -> tuple:
     return train_end, oos_start
 
 
+def _policy_args(params: Dict[str, Any]) -> List[str]:
+    """把策略网络(换脑子)相关参数转成命令行参数，供两个 RL 方法共用。"""
+    return [
+        "--policy", str(params.get("policy", "lstm")),
+        "--n_layers", str(params.get("n_layers", 2)),
+        "--d_model", str(params.get("d_model", 128)),
+        "--n_head", str(params.get("n_head", 4)),
+        "--d_ffn", str(params.get("d_ffn", 256)),
+        "--dropout", str(params.get("dropout", 0.1)),
+    ]
+
+
 def _build_command(method_key: str, params: Dict[str, Any]) -> List[str]:
     m = next((x for x in CATALOG["methods"] if x["key"] == method_key), None)
     if not m:
@@ -449,7 +461,7 @@ def _build_command(method_key: str, params: Dict[str, Any]) -> List[str]:
                 "--device", str(params.get("device", "cpu")),
                 "--train_end", train_end,
                 "--oos_start", oos_start,
-                "--seed", str(params.get("seed", 0))]
+                "--seed", str(params.get("seed", 0))] + _policy_args(params)
     if method_key == "rl_harla":
         return [py, "-m", "scripts.rl",
                 "--random_seeds", str(params.get("random_seeds", 0)),
@@ -458,7 +470,7 @@ def _build_command(method_key: str, params: Dict[str, Any]) -> List[str]:
                 "--use_llm", str(params.get("use_llm", False)).lower(),
                 "--alphagpt_init", str(params.get("alphagpt_init", False)).lower(),
                 "--drop_rl_n", str(params.get("drop_rl_n", 10)),
-                "--llm_every_n_steps", str(params.get("llm_every_n_steps", 25000)),]
+                "--llm_every_n_steps", str(params.get("llm_every_n_steps", 25000)),] + _policy_args(params)
     if method_key == "llm_only":
         return [py, "-m", "scripts.llm_only",
                 "--pool_size", str(params.get("pool_size", 20)),

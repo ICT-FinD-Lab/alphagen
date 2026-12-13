@@ -30,7 +30,7 @@ from alphagen_qlib.stock_data import FeatureType
 from alphagen.models.linear_alpha_pool import MseAlphaPool
 from alphagen.rl.env.wrapper import AlphaEnv
 from alphagen.rl.env.core import AlphaEnvCore
-from alphagen.rl.policy import LSTMSharedNet
+from alphagen.rl.policy import build_features_extractor, POLICY_NETWORKS
 from alphagen.utils import reseed_everything
 
 from single_asset.data import load_data
@@ -77,6 +77,12 @@ def run(
     train_end: str = "2023-12-31",
     oos_start: str = "2024-01-01",
     seed: int = 0,
+    policy: str = "lstm",
+    n_layers: int = 2,
+    d_model: int = 128,
+    n_head: int = 4,
+    d_ffn: int = 256,
+    dropout: float = 0.1,
 ):
     """单标的时序因子挖掘。
 
@@ -91,7 +97,16 @@ def run(
         预测未来 N 根 K 线的收益（按你的调仓周期选：日线5=1周，加密可更长）。
     train_end / oos_start : str
         按时间切分训练集与样本外集（时序任务必须按时间切，不能随机切）。
+    policy : str
+        策略网络"换脑子"：lstm / transformer / decoder（大小写不敏感）。
+        三者都来自 alphagen.rl.policy，仅结构不同，动作屏蔽/因子池/PPO 完全复用。
+    n_layers / d_model / n_head / d_ffn / dropout :
+        网络超参。n_head、d_ffn 仅 transformer/decoder 使用；d_model 需被 n_head 整除。
     """
+    policy_key = (policy or "lstm").lower()
+    if policy_key not in POLICY_NETWORKS:
+        raise ValueError(f"未知策略网络 {policy!r}，可选: {list(POLICY_NETWORKS.keys())}")
+    print(f"[policy] 使用策略网络: {policy_key} — {POLICY_NETWORKS[policy_key]['desc']}")
     data_path = data or csv
     if not data_path:
         raise ValueError("请用 --data（或旧的 --csv）指定数据文件路径。")
@@ -132,12 +147,14 @@ def run(
     save_path = f"./out/single_asset/{ts}"
     callback = EvalCallback(save_path, [calc_oos])
 
+    # ★ 换脑子：按 policy 名称装配特征提取器（lstm / transformer / decoder）
+    policy_kwargs = build_features_extractor(
+        policy=policy_key, device=dev, n_layers=n_layers, d_model=d_model,
+        n_head=n_head, d_ffn=d_ffn, dropout=dropout,
+    )
     model = MaskablePPO(
         "MlpPolicy", env,
-        policy_kwargs=dict(
-            features_extractor_class=LSTMSharedNet,
-            features_extractor_kwargs=dict(n_layers=2, d_model=128, dropout=0.1, device=dev),
-        ),
+        policy_kwargs=policy_kwargs,
         gamma=1.0, ent_coef=0.01, batch_size=128,
         device=dev, verbose=1,
     )

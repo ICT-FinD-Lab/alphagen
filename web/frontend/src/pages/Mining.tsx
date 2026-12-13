@@ -149,9 +149,15 @@ export default function Mining() {
           </CardHeader>
           <CardContent className="space-y-5">
             {method?.params.map((p, idx) => {
-              const basicKeys = ["data", "target_horizon", "pool_capacity", "steps", "instruments", "pool_size", "n_updates", "population_size", "generations", "n_samples"]
+              const basicKeys = ["data", "target_horizon", "pool_capacity", "steps", "instruments", "pool_size", "n_updates", "population_size", "generations", "n_samples", "policy", "n_layers", "d_model", "dropout"]
               const advanced = !basicKeys.includes(p.key)
               if (advanced && !showAdvanced) return null
+              // showWhen: 依赖其他参数取值才显示（如注意力头数仅 transformer/decoder 显示）
+              if (p.showWhen) {
+                const visible = Object.entries(p.showWhen).every(([k, allowed]) =>
+                  (allowed as any[]).includes(values[k]))
+                if (!visible) return null
+              }
               return <ParamControl key={p.key} param={p} value={values[p.key]} files={dataFiles} onChange={(v) => setValue(p.key, v)} />
             })}
             <button
@@ -273,7 +279,7 @@ function ParamControl({ param, value, files, onChange }: { param: ParamDef; valu
       <Select value={String(value)} onValueChange={onChange}>
         <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
         <SelectContent>
-          {param.options?.map((o) => <SelectItem key={o} value={o} className="text-xs">{o}</SelectItem>)}
+          {param.options?.map((o) => <SelectItem key={o} value={o} className="text-xs">{param.option_labels?.[o] ?? o}</SelectItem>)}
         </SelectContent>
       </Select>
     )
