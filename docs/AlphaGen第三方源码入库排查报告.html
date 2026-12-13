@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>AlphaGen 第三方源码入库排查报告</title>
+<style>
+  :root{--blue:#2563eb;--emerald:#059669;--amber:#d97706;--red:#dc2626;--violet:#7c3aed}
+  body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;color:#1f2937;line-height:1.7;margin:0;background:#f8fafc}
+  .wrap{max-width:1140px;margin:0 auto;padding:40px 28px 80px}
+  h1{font-size:28px;margin:0 0 6px} h2{font-size:19px;margin:36px 0 12px;padding-bottom:8px;border-bottom:2px solid #e5e7eb}
+  h3{font-size:15px;margin:20px 0 8px;color:#334155}
+  .sub{color:#6b7280;font-size:13px;margin-bottom:20px}
+  .lead{font-size:15px;background:#eff6ff;border-left:4px solid var(--blue);padding:14px 18px;border-radius:0 8px 8px 0;margin:18px 0}
+  .warn{font-size:14px;background:#fef3c7;border-left:4px solid var(--amber);padding:12px 16px;border-radius:0 8px 8px 0;margin:16px 0}
+  .danger{font-size:14px;background:#fee2e2;border-left:4px solid var(--red);padding:12px 16px;border-radius:0 8px 8px 0;margin:16px 0}
+  .info{font-size:14px;background:#f3e8ff;border-left:4px solid var(--violet);padding:12px 16px;border-radius:0 8px 8px 0;margin:16px 0}
+  .stat{display:flex;gap:14px;flex-wrap:wrap;margin:18px 0}
+  .stat div{flex:1;min-width:120px;background:#fff;border:1px solid #e5e7eb;border-radius:10px;padding:14px 16px}
+  .stat b{font-size:26px;display:block;color:var(--blue)} .stat span{font-size:12px;color:#6b7280}
+  table{width:100%;border-collapse:collapse;font-size:13px;background:#fff;border-radius:10px;overflow:hidden;box-shadow:0 1px 2px rgba(0,0,0,.04)}
+  th,td{text-align:left;padding:9px 11px;border-bottom:1px solid #eef2f7;vertical-align:top}
+  th{background:#f1f5f9;font-weight:600;color:#334155} tr:last-child td{border-bottom:none}
+  code{background:#f1f5f9;padding:1px 6px;border-radius:5px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;color:#be123c}
+  .tag{display:inline-block;padding:2px 9px;border-radius:999px;font-size:11.5px;font-weight:600;color:#fff}
+  .t-blue{background:var(--blue)}.t-green{background:var(--emerald)}.t-amber{background:var(--amber)}.t-red{background:var(--red)}.t-violet{background:var(--violet)}
+  .ok{color:var(--emerald);font-weight:600}.muted{color:#6b7280;font-size:12.5px}
+  .card{background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:18px 20px;margin:14px 0}
+  ul{padding-left:22px;margin:8px 0}li{margin:5px 0}
+  .footer{margin-top:40px;color:#9ca3af;font-size:12px;text-align:center}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <h1>AlphaGen 第三方源码入库排查报告</h1>
+  <div class="sub">分析时间 2026-12-14 · 方法：逐目录核对版权头 / 作者版本字段 / README 自述 / import 引用 / 上游可安装性 · 第四节记录已执行的清理（主链路未改动，删除项可经 git 回滚）</div>
+
+  <div class="lead">
+    <b>直接回答你的问题：有，而且不止一处。</b>除 <code>gplearn/</code> 外，<code>dso/</code> 同样是<b>把整个第三方库的源码原样拷进仓库</b>（连上游作者、版本、setup.py、单元测试都一起拷进来了）；另有 <code>data_collection/qlib_dump_bin.py</code> 是<b>单文件级别</b>的第三方拷贝。你的判断完全成立——这些第三方库都能从正规渠道安装，把源码压进项目只增加维护成本。更关键的是：<b>这两个拷贝库在当前版本里已经是死代码</b>，主链路根本不用它们，连它们依赖的包都没装，属于"拷进来又跑不起来"的纯负担。
+  </div>
+
+  <div class="stat">
+    <div><b>2</b><span>完整第三方库源码拷贝</span></div>
+    <div><b>1</b><span>单文件第三方拷贝</span></div>
+    <div><b>56</b><span>被拷贝的 git 跟踪文件</span></div>
+    <div><b>~1.6万</b><span>拷贝代码行数</span></div>
+  </div>
+
+  <h2>一、确认属于"第三方源码拷贝入库"的目录</h2>
+
+  <h3>1. <code>gplearn/</code> —— 完整第三方库拷贝 <span class="tag t-red">死代码</span></h3>
+  <div class="card">
+    <ul>
+      <li><b>版权与作者证据：</b><code>gplearn/functions.py</code>、<code>genetic.py</code>、<code>fitness.py</code>、<code>_program.py</code> 头部均写明 <code># Author: Trevor Stephens &lt;trevorstephens.com&gt;</code>、<code># License: BSD 3 clause</code>。</li>
+      <li><b>版本证据：</b><code>gplearn/__init__.py</code> 中 <code>__version__ = '0.5.dev0'</code>，是开发版快照。</li>
+      <li><b>完整库结构：</b>连 <code>tests/</code> 目录（7 个测试文件，2002 行）一起拷入——这是"整包拷贝"的典型特征，正常 pip 依赖不会带测试进项目。</li>
+      <li><b>README 自述：</b>原文 "We maintained a <b>modified version of gplearn</b> to make it compatible with our task"——明确承认是第三方库的修改版。</li>
+      <li><b>规模：</b>13 个 git 跟踪文件，源码 4615 行 + 测试 2002 行。</li>
+      <li><b>正规替代：</b>PyPI 有官方包 <code>pip install gplearn</code>（最新 0.4.3，2026-01-07 发布），上游 trevorstephens/gplearn（BSD-3-Clause）。</li>
+    </ul>
+  </div>
+
+  <h3>2. <code>dso/</code> —— 完整第三方库拷贝 + 二次拷贝 <span class="tag t-red">死代码</span></h3>
+  <div class="card">
+    <ul>
+      <li><b>作者与版本证据：</b><code>dso/setup.py</code> 写明 <code>name='dso'</code>、<code>version='1.0dev'</code>、<code>author='LLNL'</code>（美国劳伦斯利弗莫尔国家实验室）、<code>description='Deep symbolic optimization.'</code>。</li>
+      <li><b>README 自述：</b>原文 "We maintained a <b>minimal version of DSO</b> to make it compatible with our task"。</li>
+      <li><b>完整库结构：</b>42 个 git 跟踪文件、9007 行，含 <code>core/policy/task/regression/config</code>、Cython <code>cyfunc.pyx</code>、基准数据集 <code>benchmarks.csv</code>——是整套框架原样搬入。</li>
+      <li><b>二次拷贝（库里还套着库）：</b><code>dso/memory.py</code> 两处标注 <code>Adapted from github.com/tensorflow/models/.../brain_coder/common/utils.py</code>；<code>dso/utils.py</code> 标注 <code>Adapted from stackoverflow</code>。也就是说拷贝进来的第三方库内部，又拷了别的第三方代码。</li>
+      <li><b>正规替代：</b>上游 brendenpetersen/deep-symbolic-optimization（BSD-3-Clause，GECCO 2022 SRBench 冠军项目），可 <code>pip install git+https://github.com/brendenpetersen/deep-symbolic-optimization.git</code>。</li>
+    </ul>
+  </div>
+
+  <h3>3. <code>data_collection/qlib_dump_bin.py</code> —— 单文件拷贝 <span class="tag t-amber">工具脚本</span></h3>
+  <div class="card">
+    <ul>
+      <li><b>版权证据：</b>文件头两行即 <code># Copyright (c) Microsoft Corporation.</code>、<code># Licensed under the MIT License.</code>。</li>
+      <li><b>性质：</b>从 qlib 官方 <code>scripts/dump_bin.py</code> 拷来的数据转换脚本，属于<b>单文件拷贝</b>，与上面两个"整库拷贝"程度不同。</li>
+      <li><b>注意：</b><code>data_collection/</code> 目录另两个文件 <code>baostock_utils.py</code>、<code>fetch_baostock_data.py</code> 是项目自写的数据采集代码，<b>不属于拷贝</b>。这个目录整体是微软 Qlib 数据准备流程的一环，若仍在用 baostock 更新数据则需保留。</li>
+    </ul>
+  </div>
+
+  <h2>二、逐项证据对照表</h2>
+  <table>
+    <tr><th>目录 / 文件</th><th>拷贝性质</th><th>版权 / 作者证据</th><th>主链路是否使用</th><th>可正规安装</th></tr>
+    <tr>
+      <td><code>gplearn/</code></td>
+      <td><span class="tag t-red">整库拷贝</span></td>
+      <td>Trevor Stephens · BSD-3 · v0.5.dev0</td>
+      <td><span class="ok">否</span>（仅 <code>gp.py</code> 引用）</td>
+      <td>是 · PyPI <code>gplearn</code> 0.4.3</td>
+    </tr>
+    <tr>
+      <td><code>dso/</code></td>
+      <td><span class="tag t-red">整库拷贝</span></td>
+      <td>LLNL · BSD-3 · setup.py 明示</td>
+      <td><span class="ok">否</span>（仅 <code>dso.py</code> 引用）</td>
+      <td>是 · 上游 GitHub</td>
+    </tr>
+    <tr>
+      <td><code>data_collection/qlib_dump_bin.py</code></td>
+      <td><span class="tag t-amber">单文件拷贝</span></td>
+      <td>Microsoft Corporation · MIT</td>
+      <td>数据采集流程（非挖掘主链路）</td>
+      <td>随 qlib 包提供</td>
+    </tr>
+  </table>
+
+  <div class="danger">
+    <b>关键发现——这些拷贝已经是"死代码"：</b><br>
+    ① <code>gp.py</code> / <code>dso.py</code> 都是<b>原论文横截面选股</b>的遗留入口（大量使用 <code>QLibStockDataCalculator</code>、<code>initialize_qlib</code>、<code>StockData</code>），本次"全方法单标的"改造后，5 种挖掘方法统一走 <code>single_asset/all_methods.py</code> 自研实现，<b>Web 后端训练分派里 gp/dso 也只调用统一引擎，不调用这两个老脚本</b>。<br>
+    ② 它们依赖的 <code>joblib / scipy / scikit-learn</code>（gplearn）与 <code>tensorflow / numba / deap / pathos / commentjson</code>（dso）<b>均不在 requirements.txt 中</b>——也就是说现在直接跑 <code>gp.py</code> / <code>dso.py</code> 会 ImportError，<b>连跑都跑不起来</b>。<br>
+    ③ 结论：拷进来的第三方源码既带来维护成本，又早已失去实际作用，是纯粹的历史包袱。
+  </div>
+
+  <h2>三、明确<b>不属于</b>第三方源码拷贝的目录（帮你排除）</h2>
+  <p class="muted">排查时对全部一级目录逐一核对，以下均为项目自有代码或正常依赖管理，不是源码拷贝：</p>
+  <table>
+    <tr><th>目录</th><th>判定</th><th>依据</th></tr>
+    <tr><td><code>alphagen/</code></td><td><span class="tag t-green">自有核心</span></td><td>AlphaGen 项目本身的数据结构、RL、因子池，无第三方版权头</td></tr>
+    <tr><td><code>alphagen_generic/</code></td><td><span class="tag t-green">自有</span></td><td>README 说 "follow gplearn APIs, but with modifications"——是照 API 自写的适配层，非拷贝源码</td></tr>
+    <tr><td><code>alphagen_qlib/</code> / <code>alphagen_llm/</code></td><td><span class="tag t-green">自有</span></td><td>项目自写的 qlib 适配与 LLM 客户端</td></tr>
+    <tr><td><code>single_asset/</code> / <code>scripts/</code> / <code>web/</code></td><td><span class="tag t-green">自有 / 本次新增</span></td><td>单标的引擎、脚本、前后端看板，均为本 fork 开发</td></tr>
+    <tr><td><code>web/frontend/node_modules/</code></td><td><span class="tag t-blue">正常依赖</span></td><td>pnpm 安装的依赖，<code>git ls-files</code> 计数为 0（已被 .gitignore 排除），不在版本库内</td></tr>
+  </table>
+
+  <h2>四、清理执行结果（已执行 · 2026-12-14）</h2>
+  <div class="lead">
+    已按"保留研究基线 + 依赖外置 + dso 用自研"的方案完成清理。第三方源码拷贝从版本库移除，原论文基线脚本迁入 <code>research/</code> 存档，主链路 GP/DSO 由 <code>single_asset/all_methods.py</code> 自研实现承接。全程未改动主链路功能，所有验证通过。
+  </div>
+  <table>
+    <tr><th>动作</th><th>结果</th></tr>
+    <tr><td>删除 <code>gplearn/</code>（13 文件 / 6617 行）</td><td><span class="ok">已移除</span>，git 历史可回滚</td></tr>
+    <tr><td>删除 <code>dso/</code>（42 文件 / 9007 行）</td><td><span class="ok">已移除</span>，git 历史可回滚</td></tr>
+    <tr><td>迁移 <code>gp.py</code> / <code>dso.py</code> → <code>research/</code></td><td><span class="ok">已归档</span>，附 README 说明运行前提</td></tr>
+    <tr><td>改造 <code>research/gp.py</code></td><td>改用 PyPI <code>gplearn==0.4.3</code>；官方 <code>fit</code> 无 callback，改为训练后落盘一次</td></tr>
+    <tr><td>标注 <code>research/dso.py</code></td><td>需独立 py3.8 + TF1.14；日常对比用自研 <code>--method dso</code></td></tr>
+    <tr><td>更新 <code>README.md</code> / <code>catalog.py</code></td><td>仓库结构、Baselines 段落指向 research/ 与自研基线</td></tr>
+    <tr><td><code>requirements.txt</code></td><td>gplearn 作为可选依赖注释列出（主链路不引入重包）</td></tr>
+  </table>
+  <div class="info">
+    <b>验证结果（全部通过）：</b>① 全量 Python <code>compileall</code> 通过；② 冒烟自检 smoke_test 通过；③ GP/DSO/LLM/HARLA 四种方法端到端跑通并产出因子池；④ Web API 导入正常、5 种方法在 catalog 中齐全；⑤ 前端 <code>pnpm build</code> 通过；⑥ <code>research/gp.py</code> 所需 pip gplearn 0.4.3 API 校验通过。
+  </div>
+  <div class="warn">
+    <b>保留说明：</b>① <code>data_collection/qlib_dump_bin.py</code>（微软 MIT 单文件拷贝）本次未删——它是仍在用的数据采集脚本，如需彻底精简可另行处理；② 原版 DSO 因上游绑定 TF1.14 / Python≤3.7 无法在 py3.11 安装，其"基线对比"能力已由自研 <code>run_dso</code> 承接，符合你"用自研"的选择；③ 所有删除均可通过 git 历史恢复。
+  </div>
+
+  <h2>五、如何自己判断一个文件夹是不是"第三方源码拷贝"</h2>
+  <div class="card">
+    以后排查可按这 6 条快速识别，命中越多越可能是拷贝：
+    <ul>
+      <li>源码头部有 <code># Author: ...</code> / <code># License: ...</code> / <code>Copyright (c) ...</code> 等第三方版权声明；</li>
+      <li>存在自己的 <code>setup.py</code>、<code>pyproject.toml</code>、<code>__version__</code>（第三方库才需要独立打包）；</li>
+      <li>带 <code>tests/</code>、<code>config/</code>、<code>examples/</code>、基准数据集等完整库布局；</li>
+      <li>README 出现 "modified version of X" / "minimal version of X" / "fork of X"；</li>
+      <li>代码中出现 <code>Adapted from github.com/...</code> 等二次来源标注；</li>
+      <li>该库在 PyPI 或公开 GitHub 上可直接安装——能装却还把源码压进仓库，就是纯维护负担。</li>
+    </ul>
+  </div>
+
+  <div class="footer">AlphaGen 第三方源码入库排查报告 · 2026-12-14 · 排查 + 清理执行记录</div>
+</div>
+</body>
+</html>

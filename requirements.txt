@@ -22,3 +22,5 @@ uvicorn==0.56.0
 pydantic==2.14.4
 python-multipart==0.0.34
 pyarrow==26.0.1
+# 研究基线（可选，仅 research/gp.py 需要；主链路不需要）
+# gplearn==0.4.3

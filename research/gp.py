@@ -1,3 +1,11 @@
+"""原论文 GP 基线（研究存档）—— 遗传规划符号回归。
+
+依赖：pip install gplearn==0.4.3（PyPI 官方包）+ 本地 qlib 数据。
+运行前提：需先准备好 qlib 横截面数据（AG_QLIB_DATA），本脚本为 KDD 2023 原论文
+横截面口径基线，不参与当前单标的挖掘主链路。日常基线对比请直接用：
+    python -m single_asset.all_methods --method gp
+这里保留原论文算法实现，供需要对照原版 GP 时使用。
+"""
 import json
 import os
 from collections import Counter
@@ -161,5 +169,8 @@ if __name__ == '__main__':
         const_range=None,
         n_jobs=1
     )
-    est_gp.fit(X_train, y_train, callback=ev)
+    # 官方 gplearn 0.4.3 的 fit 无 callback 参数：改为训练完成后统一落盘一次。
+    # （本地修改版曾在每代回调 ev() 保存中间结果；官方包不支持，故此处降级为末尾调用。）
+    est_gp.fit(X_train, y_train)
+    ev()
     print(est_gp._program.execute(X_train))

@@ -14,7 +14,8 @@ This repository contains the code for our paper *Generating Synergistic Formulai
 - `/alphagen_qlib` contains the qlib-specific APIs for data preparation;
 - `/alphagen_generic` contains data structures and utils designed for our baselines, which basically follow [gplearn](https://github.com/trevorstephens/gplearn) APIs, but with modifications for quant pipeline;
 - `/alphagen_llm` contains LLM client abstractions and a set of prompts useful for LLM-based alpha generation, and also provides some LLM-based automatic iterative alpha-generation routines.
-- `/gplearn` and `/dso` contains modified versions of our baselines;
+- `/research` archives the original paper's cross-sectional baselines (`gp.py`, `dso.py`); the vendored third-party source trees (`gplearn/`, `dso/`) were removed to avoid maintenance cost — see [research/README.md](research/README.md);
+- `/single_asset` contains the self-developed single-asset mining engine (GP / DSO / LLM / HARLA / RL) used by the main pipeline, with no third-party symbolic-regression dependency;
 - `/scripts` contains several scripts for running the experiments.
 
 ## Result Reproduction
@@ -105,13 +106,22 @@ Use `python -m scripts.NAME -h` for information on the arguments.
 
 ## Baselines
 
+The primary baselines are now **self-developed** in `single_asset/all_methods.py` and need no third-party symbolic-regression library:
+
+```bash
+python -m single_asset.all_methods --method gp     # Genetic Programming
+python -m single_asset.all_methods --method dso    # Deep symbolic regression (beam search)
+```
+
+The original paper's cross-sectional baselines are archived under [`research/`](research/README.md):
+
 ### GP-based methods
 
-[gplearn](https://github.com/trevorstephens/gplearn) implements Genetic Programming, a commonly used method for symbolic regression. We maintained a modified version of gplearn to make it compatiable with our task. The corresponding experiment scipt is [gp.py](gp.py)
+[gplearn](https://github.com/trevorstephens/gplearn) implements Genetic Programming for symbolic regression. The original baseline script is archived at [`research/gp.py`](research/gp.py) and uses the official PyPI package (`gplearn==0.4.3`); the in-repo modified source tree was removed.
 
 ### Deep Symbolic Regression
 
-[DSO](https://github.com/brendenpetersen/deep-symbolic-optimization) is a mature deep learning framework for symbolic optimization tasks. We maintained a minimal version of DSO to make it compatiable with our task. The corresponding experiment scipt is [dso.py](dso.py)
+[DSO](https://github.com/brendenpetersen/deep-symbolic-optimization) is a deep learning framework for symbolic optimization. The original baseline script is archived at [`research/dso.py`](research/dso.py); because upstream is pinned to `tensorflow==1.14` / Python ≤3.7, it requires an isolated Python 3.8 environment. The in-repo source tree was removed.
 
 ## Trading (Experimental)
 

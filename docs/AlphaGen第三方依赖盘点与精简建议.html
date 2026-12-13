@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>AlphaGen 第三方依赖盘点与精简建议</title>
+<style>
+  :root{--blue:#2563eb;--emerald:#059669;--amber:#d97706;--red:#dc2626;--violet:#7c3aed}
+  body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;color:#1f2937;line-height:1.7;margin:0;background:#f8fafc}
+  .wrap{max-width:1140px;margin:0 auto;padding:40px 28px 80px}
+  h1{font-size:28px;margin:0 0 6px} h2{font-size:19px;margin:36px 0 12px;padding-bottom:8px;border-bottom:2px solid #e5e7eb}
+  h3{font-size:15px;margin:20px 0 8px;color:#334155}
+  .sub{color:#6b7280;font-size:13px;margin-bottom:20px}
+  .lead{font-size:15px;background:#eff6ff;border-left:4px solid var(--blue);padding:14px 18px;border-radius:0 8px 8px 0;margin:18px 0}
+  .warn{font-size:14px;background:#fef3c7;border-left:4px solid var(--amber);padding:12px 16px;border-radius:0 8px 8px 0;margin:16px 0}
+  .info{font-size:14px;background:#f3e8ff;border-left:4px solid var(--violet);padding:12px 16px;border-radius:0 8px 8px 0;margin:16px 0}
+  .stat{display:flex;gap:14px;flex-wrap:wrap;margin:18px 0}
+  .stat div{flex:1;min-width:120px;background:#fff;border:1px solid #e5e7eb;border-radius:10px;padding:14px 16px}
+  .stat b{font-size:26px;display:block;color:var(--blue)} .stat span{font-size:12px;color:#6b7280}
+  table{width:100%;border-collapse:collapse;font-size:13px;background:#fff;border-radius:10px;overflow:hidden;box-shadow:0 1px 2px rgba(0,0,0,.04)}
+  th,td{text-align:left;padding:9px 11px;border-bottom:1px solid #eef2f7;vertical-align:top}
+  th{background:#f1f5f9;font-weight:600;color:#334155} tr:last-child td{border-bottom:none}
+  code{background:#f1f5f9;padding:1px 6px;border-radius:5px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;color:#be123c}
+  .tag{display:inline-block;padding:2px 9px;border-radius:999px;font-size:11.5px;font-weight:600;color:#fff}
+  .t-blue{background:var(--blue)}.t-green{background:var(--emerald)}.t-amber{background:var(--amber)}.t-red{background:var(--red)}.t-violet{background:var(--violet)}
+  .ok{color:var(--emerald);font-weight:600}.muted{color:#6b7280;font-size:12.5px}
+  .card{background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:18px 20px;margin:14px 0}
+  ul{padding-left:22px;margin:8px 0}li{margin:5px 0}
+  .footer{margin-top:40px;color:#9ca3af;font-size:12px;text-align:center}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <h1>AlphaGen 第三方依赖盘点与源码精简建议</h1>
+  <div class="sub">分析时间 2026-12-14 · 方法：静态扫描全部 Python 源码的 import 语句 + 从主链路入口做可达性分析 · 本报告仅为分析，未改动任何源码</div>
+
+  <div class="lead">
+    <b>核心结论：</b>当前项目能正常运行的所有功能（<b>Web 看板 + 5 种单标的因子挖掘</b>）只需要 <b>25 个源码文件</b>，涉及的第三方依赖仅 <code>numpy / pandas / torch / gymnasium / sb3 / fastapi / uvicorn / pydantic / pyarrow / fire</code> 等十来个。而仓库里另有约 <b>1.6 万行、被统一引擎取代的遗留模块</b>（<code>dso/</code>、<code>gplearn/</code>、<code>data_collection/</code>、<code>alphagen_llm/</code>、旧 <code>scripts/</code> 等），它们才是 <code>tensorflow / sklearn / scipy / baostock / qlib / num2words / commentjson</code> 等重依赖的唯一来源。精简的关键在于：<b>区分"活代码"与"研究基线遗留"</b>。
+  </div>
+
+  <div class="stat">
+    <div><b>25</b><span>主链路真实源码文件</span></div>
+    <div><b>~1.6万</b><span>遗留模块代码行数</span></div>
+    <div><b>11</b><span>主链路第三方依赖</span></div>
+    <div><b>3 档</b><span>精简方案可选</span></div>
+  </div>
+
+  <h2>一、主链路真实使用的源码与依赖</h2>
+  <p class="muted">从 <code>web/api/main.py</code>、<code>single_asset/train.py</code>、<code>single_asset/all_methods.py</code> 等入口做 import 可达性分析，得到以下 25 个文件构成了当前全部功能：</p>
+  <table>
+    <tr><th>模块组</th><th>文件</th><th>作用</th></tr>
+    <tr><td>Web 看板</td><td><code>web/api/{main,catalog,config_store}.py</code></td><td>FastAPI 后端、参数目录、配置持久化</td></tr>
+    <tr><td>单标的引擎</td><td><code>single_asset/{train,engine,all_methods,data,calculator,smoke_test}.py</code></td><td>5 种挖掘方法的统一实现、数据/时序 IC</td></tr>
+    <tr><td>表达式核心</td><td><code>alphagen/data/{expression,parser,tokens,tree,calculator,exception}.py</code></td><td>Alpha 表达式树、解析、求值</td></tr>
+    <tr><td>因子池</td><td><code>alphagen/models/{alpha_pool,linear_alpha_pool}.py</code></td><td>因子入池、线性组合、IC 去重</td></tr>
+    <tr><td>RL 策略</td><td><code>alphagen/rl/{policy,env/core,env/wrapper}.py</code></td><td>LSTM/Transformer/Decoder 策略网络</td></tr>
+    <tr><td>工具</td><td><code>alphagen/utils/{correlation,maybe,pytorch_utils}.py</code>、<code>alphagen/config.py</code></td><td>相关性、环境变量、全局配置</td></tr>
+    <tr><td>特征枚举</td><td><code>alphagen_qlib/stock_data.py</code>（仅用 <code>FeatureType</code>）</td><td>6 值特征枚举，详见第四节</td></tr>
+  </table>
+
+  <div class="info">
+    <b>主链路用到的第三方依赖（11 项）：</b><br>
+    <code>numpy</code> · <code>pandas</code> · <code>torch</code> · <code>gymnasium</code> · <code>stable_baselines3</code> · <code>sb3_contrib</code> · <code>fastapi</code> · <code>uvicorn</code> · <code>pydantic</code> · <code>pyarrow</code>（Parquet） · <code>fire</code>（CLI）。<br>
+    其中 <code>qlib</code> 仅在 <code>stock_data.py</code> 的 <code>initialize_qlib()</code> 函数体内延迟导入，日常单标的运行<b>不会触发</b>。
+  </div>
+
+  <h2>二、全部第三方依赖的使用分布</h2>
+  <p class="muted">括号内为引用该依赖的源码文件数。带 <span class="tag t-red">遗留</span> 标记的仅被已不被主链路使用的模块引用。</p>
+  <table>
+    <tr><th>依赖</th><th>文件数</th><th>主要使用者</th><th>判断</th></tr>
+    <tr><td><code>numpy</code></td><td>49</td><td>几乎全部（主链路核心）</td><td><span class="tag t-green">必需</span></td></tr>
+    <tr><td><code>pandas</code></td><td>17</td><td>数据处理、回测、遗留</td><td><span class="tag t-green">必需</span></td></tr>
+    <tr><td><code>torch</code></td><td>17</td><td>表达式/因子池/策略（主链路核心）</td><td><span class="tag t-green">必需</span></td></tr>
+    <tr><td><code>tensorflow</code></td><td>12</td><td>仅 <code>dso/</code></td><td><span class="tag t-red">遗留</span></td></tr>
+    <tr><td><code>sklearn</code></td><td>10</td><td>仅 <code>dso/</code> + <code>gplearn/</code></td><td><span class="tag t-red">遗留</span></td></tr>
+    <tr><td><code>gplearn</code>（本地 fork）</td><td>7</td><td>仅 <code>gp.py</code> + <code>gplearn/</code></td><td><span class="tag t-red">遗留</span></td></tr>
+    <tr><td><code>scipy</code></td><td>6</td><td>仅 <code>dso/</code> + <code>gplearn/</code></td><td><span class="tag t-red">遗留</span></td></tr>
+    <tr><td><code>fire</code></td><td>5</td><td>训练脚本 CLI（主链路用 1 处）</td><td><span class="tag t-green">必需</span></td></tr>
+    <tr><td><code>openai</code></td><td>5</td><td>仅 <code>alphagen_llm/</code> + 旧 <code>scripts/</code></td><td><span class="tag t-amber">统一引擎已内置启发式替代</span></td></tr>
+    <tr><td><code>qlib</code></td><td>4</td><td>仅 <code>alphagen_qlib/</code> + <code>backtest.py</code></td><td><span class="tag t-amber">主链路仅用枚举，可去</span></td></tr>
+    <tr><td><code>joblib</code></td><td>4</td><td>仅 <code>gplearn/</code></td><td><span class="tag t-red">遗留</span></td></tr>
+    <tr><td><code>stable_baselines3</code> / <code>gymnasium</code> / <code>sb3_contrib</code></td><td>3 / 3 / 2</td><td>RL 策略（主链路）</td><td><span class="tag t-green">必需</span></td></tr>
+    <tr><td><code>tqdm</code></td><td>3</td><td>数据采集 + 旧脚本</td><td><span class="tag t-red">遗留</span></td></tr>
+    <tr><td><code>commentjson</code> / <code>click</code></td><td>3 / 3</td><td>仅 <code>dso/</code></td><td><span class="tag t-red">遗留</span></td></tr>
+    <tr><td><code>baostock</code></td><td>2</td><td>仅 <code>data_collection/</code></td><td><span class="tag t-red">遗留</span></td></tr>
+    <tr><td><code>matplotlib</code></td><td>2</td><td>仅 <code>dso/</code></td><td><span class="tag t-red">遗留</span></td></tr>
+    <tr><td><code>num2words</code> / <code>dataclasses_json</code> / <code>requests</code> / <code>llama_cpp</code></td><td>1~2</td><td>仅 <code>alphagen_llm/</code> / <code>backtest.py</code></td><td><span class="tag t-red">遗留</span></td></tr>
+  </table>
+
+  <h2>三、可精简的遗留模块清单</h2>
+  <p class="muted">这些模块是原论文（KDD 2023）的横截面选股基线，在本次"全方法单标的"改造后已由 <code>single_asset/engine.py</code> 统一取代，主链路不再引用。</p>
+  <table>
+    <tr><th>模块</th><th>规模</th><th>引入的重依赖</th><th>状态</th></tr>
+    <tr><td><code>dso/</code></td><td>37 文件 / 9007 行</td><td>tensorflow, sklearn, scipy, numba, deap, pathos, commentjson</td><td><span class="tag t-red">已被引擎取代</span></td></tr>
+    <tr><td><code>gplearn/</code>（含 tests）</td><td>10+ 文件</td><td>sklearn, scipy, joblib</td><td><span class="tag t-red">已被引擎取代</span></td></tr>
+    <tr><td><code>data_collection/</code></td><td>3 文件 / 833 行</td><td>baostock, qlib, tqdm</td><td><span class="tag t-amber">数据采集脚本，可按需保留</span></td></tr>
+    <tr><td><code>alphagen_llm/</code></td><td>8 文件 / 711 行</td><td>openai, num2words, dataclasses_json, llama_cpp, requests</td><td><span class="tag t-amber">统一引擎内置启发式替代</span></td></tr>
+    <tr><td><code>scripts/</code>（旧 rl/llm_only）</td><td>3 文件 / 651 行</td><td>openai, fire, qlib</td><td><span class="tag t-amber">老入口，已被 single_asset 取代</span></td></tr>
+    <tr><td>根目录 <code>dso.py</code> / <code>gp.py</code> / <code>backtest.py</code> / <code>trade_decision.py</code></td><td>4 文件</td><td>qlib, gplearn</td><td><span class="tag t-red">遗留入口</span></td></tr>
+    <tr><td><code>alphagen/trade/</code>、<code>alphagen_generic/</code>、<code>alphagen_qlib/{calculator,strategy,utils}.py</code></td><td>7 文件</td><td>qlib, pandas</td><td><span class="tag t-amber">横截面口径遗留</span></td></tr>
+  </table>
+
+  <h2>四、关键发现：qlib 依赖可彻底去除</h2>
+  <div class="card">
+    主链路多处出现 <code>from alphagen_qlib.stock_data import FeatureType</code>，但这只是为了复用一个 <b>6 值的特征枚举</b>（OPEN/CLOSE/HIGH/LOW/VOLUME/VWAP）：
+    <ul>
+      <li><code>single_asset/{data,engine,train,smoke_test}.py</code>、<code>web/api/{main,catalog}.py</code>、<code>alphagen/data/{expression,tokens}.py</code> 均为引用方。</li>
+      <li><code>alphagen/data/expression.py</code> 中的 <code>StockData</code> 只用作<b>类型注解</code>，无运行时依赖。</li>
+      <li><code>stock_data.py</code> 里真正的 <code>import qlib</code> 位于 <code>initialize_qlib()</code> 函数体内（延迟导入），单标的模式不会调用。</li>
+    </ul>
+    <b>结论：</b>只要把 <code>FeatureType</code> 内联到 <code>alphagen/</code> 的核心模块，并把 <code>expression.py</code> 的类型注解改为鸭子类型，即可让主链路<b>完全不 import qlib</b>，从而把 qlib 从"必需"降级为"可选/可删"。这是<b>零风险、收益明确</b>的一步。
+  </div>
+
+  <h2>五、精简方案（三档，按风险递增）</h2>
+  <table>
+    <tr><th>方案</th><th>动作</th><th>可移除依赖</th><th>风险</th></tr>
+    <tr>
+      <td><span class="tag t-green">A · 保守</span></td>
+      <td>内联 FeatureType，去 qlib 引用；不删任何文件</td>
+      <td>qlib（降级为可选）</td>
+      <td>极低，纯重构</td>
+    </tr>
+    <tr>
+      <td><span class="tag t-amber">B · 中等</span></td>
+      <td>A + 删除 <code>dso/</code>、<code>gplearn/</code>、根目录遗留脚本及其 <code>requirements</code> 条目</td>
+      <td> + tensorflow, sklearn, scipy, numba, deap, pathos, joblib, commentjson</td>
+      <td>中，删除研究基线（git 可回滚）</td>
+    </tr>
+    <tr>
+      <td><span class="tag t-red">C · 激进</span></td>
+      <td>B + 删除 <code>alphagen_llm/</code>、<code>data_collection/</code>、旧 <code>scripts/</code>、横截面遗留模块</td>
+      <td> + openai, baostock, num2words, dataclasses_json, llama_cpp, requests, tqdm</td>
+      <td>较高，仅保留单标的+Web 主链路</td>
+    </tr>
+  </table>
+
+  <div class="warn">
+    <b>注意事项：</b>① 方案 B/C 删除的是原论文的可复现研究基线，若日后需要对比"横截面 vs 单标的"或复现论文实验，需从 git 历史恢复；② <code>data_collection/</code> 是一手数据采集脚本，若仍需更新本地数据请保留；③ 删除后务必重跑 <code>pip install --dry-run</code>、全量编译与 API 端到端验证；④ 精简后建议同步缩减 <code>requirements.txt</code> 与 <code>dso/setup.py</code>。
+  </div>
+
+  <h2>六、建议</h2>
+  <div class="card">
+    优先执行<b>方案 A</b>（零风险，立刻让 qlib 变成可选）。若确认不再需要复现原论文横截面实验、也不再用 baostock 采集数据，再执行<b>方案 C</b>，可把依赖从 18 项 Python 包压缩到约 11 项，源码从 4 万余行压缩到约 1 万行，显著降低安装体积与维护面。本报告按你的选择未改动任何代码，可随时指定方案执行。
+  </div>
+
+  <div class="footer">AlphaGen 第三方依赖盘点与精简建议 · 2026-12-14 · 仅分析，未改动源码</div>
+</div>
+</body>
+</html>

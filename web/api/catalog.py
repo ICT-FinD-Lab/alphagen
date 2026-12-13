@@ -9,7 +9,8 @@
   - alphagen_qlib/stock_data.py       (FeatureType)
   - scripts/rl.py                     (RL / HARLA 参数)
   - scripts/llm_only.py               (LLM-only 参数)
-  - gp.py / dso.py                    (GP / DSO 参数)
+  - single_asset/all_methods.py       (GP / DSO / LLM / HARLA 单标的参数)
+  - research/gp.py, research/dso.py   (原论文横截面基线存档，非主链路)
   - backtest.py                       (回测参数)
   - single_asset/train.py             (单标的参数)
 """

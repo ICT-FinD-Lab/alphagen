@@ -1,3 +1,11 @@
+"""原论文 DSO 基线（研究存档）—— 深度符号回归（TensorFlow 版）。
+
+⚠ 运行前提：原版 DSO 依赖 tensorflow==1.14 / numpy<=1.19，仅支持 Python<=3.7，
+   无法在当前 Python 3.11 环境安装。本脚本作为原论文算法实现存档保留，
+   如需运行请在独立的 Python 3.8 + TF1.14 环境中安装原版 DSO 后执行。
+   日常基线对比请直接用自研实现（无需 DSO 包、无需 qlib 数据）：
+       python -m single_asset.all_methods --method dso
+"""
 import os
 import numpy as np
 
