@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AlphaGen 项目大白话分析</title>
+<style>
+  :root{
+    --bg:#0f1115; --panel:#171a21; --panel2:#1e222b; --line:#2b3140;
+    --ink:#e6e9f0; --sub:#a8b0c0; --muted:#7c8698;
+    --blue:#5aa9ff; --green:#4fd1a5; --amber:#ffc861; --pink:#ff7ba6; --purple:#b28bff;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    line-height:1.75;font-size:15px}
+  .wrap{max-width:1080px;margin:0 auto;padding:40px 22px 80px}
+  h1{font-size:34px;margin:0 0 6px;letter-spacing:.5px}
+  .sub{color:var(--sub);font-size:15px;margin-bottom:26px}
+  .badge{display:inline-block;background:var(--panel2);border:1px solid var(--line);
+    border-radius:999px;padding:3px 12px;font-size:12px;color:var(--sub);margin:2px 4px 2px 0}
+  h2{font-size:23px;margin:44px 0 14px;padding-left:12px;border-left:4px solid var(--blue)}
+  h3{font-size:17px;margin:26px 0 10px;color:var(--ink)}
+  p{margin:10px 0}
+  .lead{background:linear-gradient(135deg,#1b2230,#171a21);border:1px solid var(--line);
+    border-radius:16px;padding:20px 24px;font-size:16px}
+  .lead b{color:var(--amber)}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px 22px;margin:14px 0}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+  @media(max-width:760px){.grid2,.grid3{grid-template-columns:1fr}}
+  .k{color:var(--blue);font-weight:700}
+  .g{color:var(--green);font-weight:700}
+  .a{color:var(--amber);font-weight:700}
+  .p{color:var(--pink);font-weight:700}
+  .v{color:var(--purple);font-weight:700}
+  table{width:100%;border-collapse:collapse;margin:12px 0;font-size:14px}
+  th,td{border:1px solid var(--line);padding:9px 12px;text-align:left;vertical-align:top}
+  th{background:var(--panel2);color:var(--sub);font-weight:600}
+  tr:nth-child(even) td{background:#141821}
+  code{background:#0b0e13;border:1px solid var(--line);border-radius:6px;
+    padding:1px 6px;font-family:"SF Mono",Consolas,monospace;font-size:13px;color:var(--green)}
+  .note{background:#1a1710;border:1px solid #4a3a12;border-radius:10px;padding:12px 16px;color:#e9d8a6;font-size:14px}
+  .flow{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px;margin:16px 0;overflow-x:auto}
+  svg{display:block;margin:0 auto;max-width:100%;height:auto}
+  .lbl{font-size:12px;fill:var(--sub)}
+  .box-t{fill:#e6e9f0;font-size:13px;font-weight:600}
+  .box-s{fill:#a8b0c0;font-size:11px}
+  ul{margin:8px 0;padding-left:22px}
+  li{margin:5px 0}
+  .toc a{color:var(--blue);text-decoration:none;display:block;padding:4px 0}
+  .toc a:hover{text-decoration:underline}
+  .foot{margin-top:50px;color:var(--muted);font-size:13px;border-top:1px solid var(--line);padding-top:18px}
+  .pill{display:inline-block;border-radius:8px;padding:2px 9px;font-size:12px;font-weight:600}
+  .pill.rl{background:#12325a;color:#9ccbff}
+  .pill.llm{background:#3a1d54;color:#dcbcff}
+  .pill.gp{background:#123f33;color:#8ce7c8}
+  .pill.dso{background:#4a3410;color:#ffd98a}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>AlphaGen 项目大白话分析</h1>
+<div class="sub">用「强化学习 + 大语言模型」自动写股票选股公式的开源项目 · ICT-FinD-Lab / 中科院计算所 · KDD 2023 & HARLA 2026</div>
+<div>
+  <span class="badge">Python 3</span><span class="badge">PyTorch</span><span class="badge">Qlib</span>
+  <span class="badge">Maskable PPO</span><span class="badge">Transformer / LSTM</span>
+  <span class="badge">OpenAI API</span><span class="badge">遗传规划 GP</span><span class="badge">深度符号回归 DSO</span>
+  <span class="badge">约 1.9 万行代码 · 104 个文件</span>
+</div>
+
+<div class="lead" style="margin-top:22px">
+  <b>一句话大白话：</b>这个项目的目标是让机器自己「发明」选股公式（比如 <code>Ref($close,-20)/$close-1</code> 这种数学表达式），
+  然后把一堆公式组合起来预测股票未来涨跌。它把「写公式」这件事包装成一个<b>搭积木游戏</b>——
+  强化学习智能体一次挑一个积木（算子、行情字段、数字、天数），搭完一棵表达式树，
+  再用一个「裁判」给这个公式打分（预测准不准、和别人重不重复），得分越高智能体越学得会，
+  最后搭出一批又准又互补的公式。后来还升级了个版本：让 <b>大语言模型（LLM）当顾问</b>，隔一会儿给智能体出出主意、换换公式。
+</div>
+
+<div class="toc card">
+  <b style="color:var(--sub)">目录</b>
+  <a href="#s1">1. 先搞懂几个黑话</a>
+  <a href="#s2">2. 项目整体在干嘛（总流程图）</a>
+  <a href="#s3">3. 核心机制：智能体怎么「写」一个公式</a>
+  <a href="#s4">4. 因子池与「协同」：为什么单打独斗不行</a>
+  <a href="#s5">5. 数据流水线：从行情到打分</a>
+  <a href="#s6">6. 升级版 HARLA：LLM + RL 混合</a>
+  <a href="#s7">7. 四种生成方法横向对比</a>
+  <a href="#s8">8. 代码地图（每个文件夹干嘛）</a>
+  <a href="#s9">9. 怎么跑起来</a>
+  <a href="#s10">10. 亮点、局限与适合谁用</a>
+</div>
+
+<!-- ============ 1 ============ -->
+<h2 id="s1">1. 先搞懂几个黑话（大白话版）</h2>
+<div class="grid2">
+  <div class="card"><h3>公式化 Alpha（因子）</h3>
+    就是一条数学公式，输入是股票每天的开盘价、收盘价、成交量等，输出一个数。这个数若和「未来涨跌」正相关，就能拿来选股。
+    例：<code>Mean($close,20d)/$close</code> 表示「近20天均价相对当前价」，一种动量信号。</div>
+  <div class="card"><h3>IC / Rank IC（打分尺）</h3>
+    <span class="k">IC</span> = 因子值和未来收益的相关系数（越高越能预测）；<span class="k">Rank IC</span> 是排名相关，更抗极端值。
+    项目里按「每一天」算一遍再取平均，避免被某天绑架。</div>
+  <div class="card"><h3>目标 target</h3>
+    代码里写死为 <code>Ref(close,-20)/close-1</code>，翻译过来就是<b>未来20天的收益率</b>——
+    这就是机器要预测的「答案」。<code>-20</code> 的负号表示往后看20天。</div>
+  <div class="card"><h3>因子池 / 协同</h3>
+    机器不是找一个公式，而是维护一个<b>最多 10~100 个公式的池子</b>。
+    单个公式再好也有局限，<span class="a">关键是让池子里的公式互相补充</span>——这就是论文标题里的「Synergistic（协同）」。</div>
+  <div class="card"><h3>表达式树 + 逆波兰式</h3>
+    公式 <code>Add(A,B)</code> 是一棵树。机器用「后缀 / 栈」的方式从零件一步步拼出树：
+    先放 A、再放 B、最后放算子 Add 把它们弹出来合并——和计算器里的逆波兰表达式一个道理。</div>
+  <div class="card"><h3>Action Mask（动作屏蔽）</h3>
+    搭积木时不是每个零件随便放。栈里没东西就不能放算子，没放特征就不能放时间天数。
+    项目每一步都会把<b>非法动作屏蔽掉</b>，保证机器 100% 搭出语法合法的公式——这是它很聪明的一个设计。</div>
+</div>
+
+<!-- ============ 2 ============ -->
+<h2 id="s2">2. 项目整体在干嘛（总流程图）</h2>
+<p>把整个系统拆开看，其实就是一条流水线：<span class="k">准备行情数据 → 智能体写公式 → 裁判打分 → 更新公式池 → 反馈学习</span>，循环往复。下面这张图是全局视角。</p>
+<div class="flow">
+<svg viewBox="0 0 1000 470" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <marker id="ar" markerWidth="10" markerHeight="10" refX="9" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#7c8698"/></marker>
+  </defs>
+  <!-- rows -->
+  <g>
+    <rect x="20" y="30" width="165" height="66" rx="10" fill="#12325a" stroke="#5aa9ff"/>
+    <text x="102" y="56" text-anchor="middle" class="box-t">① 行情数据</text>
+    <text x="102" y="76" text-anchor="middle" class="box-s">baostock → Qlib</text>
+    <text x="102" y="90" text-anchor="middle" class="box-s">开/收/高/低/量/均价</text>
+
+    <rect x="255" y="30" width="165" height="66" rx="10" fill="#12325a" stroke="#5aa9ff"/>
+    <text x="337" y="56" text-anchor="middle" class="box-t">② StockData</text>
+    <text x="337" y="76" text-anchor="middle" class="box-s">打包成张量</text>
+    <text x="337" y="90" text-anchor="middle" class="box-s">[天数, 字段, 股票]</text>
+
+    <rect x="490" y="30" width="180" height="66" rx="10" fill="#3a1d54" stroke="#b28bff"/>
+    <text x="580" y="56" text-anchor="middle" class="box-t">③ 表达式求值</text>
+    <text x="580" y="76" text-anchor="middle" class="box-s">Expression.evaluate</text>
+    <text x="580" y="90" text-anchor="middle" class="box-s">公式 → 因子矩阵</text>
+
+    <rect x="740" y="30" width="230" height="66" rx="10" fill="#3a1d54" stroke="#b28bff"/>
+    <text x="855" y="52" text-anchor="middle" class="box-t">④ 标准化 + 算 IC</text>
+    <text x="855" y="72" text-anchor="middle" class="box-s">按天归一化 → 与目标比</text>
+    <text x="855" y="88" text-anchor="middle" class="box-s">Calculator 出分</text>
+  </g>
+  <g stroke="#7c8698" stroke-width="2" marker-end="url(#ar)">
+    <line x1="185" y1="63" x2="253" y2="63"/>
+    <line x1="420" y1="63" x2="488" y2="63"/>
+    <line x1="670" y1="63" x2="738" y2="63"/>
+  </g>
+
+  <!-- down arrow from calc to pool -->
+  <path d="M855,96 L855,150 L500,150 L500,175" fill="none" stroke="#7c8698" stroke-width="2" marker-end="url(#ar)"/>
+
+  <!-- middle row: RL loop -->
+  <rect x="200" y="180" width="600" height="120" rx="14" fill="#141821" stroke="#2b3140" stroke-dasharray="6 4"/>
+  <text x="220" y="204" class="lbl" style="fill:#b28bff">强化学习主循环（MaskablePPO）</text>
+
+  <rect x="220" y="216" width="140" height="62" rx="9" fill="#123f33" stroke="#4fd1a5"/>
+  <text x="290" y="240" text-anchor="middle" class="box-t">⑤ 智能体</text>
+  <text x="290" y="258" text-anchor="middle" class="box-s">LSTM/Transformer</text>
+  <text x="290" y="272" text-anchor="middle" class="box-s">挑下一个零件</text>
+
+  <rect x="430" y="216" width="150" height="62" rx="9" fill="#123f33" stroke="#4fd1a5"/>
+  <text x="505" y="240" text-anchor="middle" class="box-t">⑥ 动作屏蔽</text>
+  <text x="505" y="258" text-anchor="middle" class="box-s">action_masks()</text>
+  <text x="505" y="272" text-anchor="middle" class="box-s">只留合法选择</text>
+
+  <rect x="650" y="216" width="130" height="62" rx="9" fill="#123f33" stroke="#4fd1a5"/>
+  <text x="715" y="240" text-anchor="middle" class="box-t">⑦ 搭表达式树</text>
+  <text x="715" y="258" text-anchor="middle" class="box-s">栈 → 一棵公式</text>
+  <text x="715" y="272" text-anchor="middle" class="box-s">SEP 结束</text>
+  <g stroke="#4fd1a5" stroke-width="2" marker-end="url(#ar)">
+    <line x1="360" y1="247" x2="428" y2="247"/>
+    <line x1="580" y1="247" x2="648" y2="247"/>
+  </g>
+
+  <!-- pool -->
+  <rect x="300" y="325" width="400" height="72" rx="12" fill="#4a3410" stroke="#ffc861"/>
+  <text x="500" y="350" text-anchor="middle" class="box-t">⑧ 因子池 AlphaPool（线性组合 + 权重优化）</text>
+  <text x="500" y="372" text-anchor="middle" class="box-s">新公式 → 算单因子IC → 查重(相关性) → 入池 → 重算权重 → 踢掉最没用的</text>
+  <text x="500" y="388" text-anchor="middle" class="box-s">输出 reward = 组合表现</text>
+
+  <path d="M715,278 L715,300 L500,300 L500,323" fill="none" stroke="#7c8698" stroke-width="2" marker-end="url(#ar)"/>
+  <text x="735" y="300" class="lbl">公式</text>
+
+  <!-- feedback loop -->
+  <path d="M300,361 L150,361 L150,247 L218,247" fill="none" stroke="#ff7ba6" stroke-width="2" marker-end="url(#ar)"/>
+  <text x="120" y="320" class="lbl" style="fill:#ff7ba6">reward</text>
+  <text x="120" y="336" class="lbl" style="fill:#ff7ba6">反馈学习</text>
+
+  <!-- output -->
+  <rect x="300" y="425" width="400" height="36" rx="9" fill="#171a21" stroke="#2b3140"/>
+  <text x="500" y="449" text-anchor="middle" class="box-s">产出：因子池 JSON（公式+权重）→ 可用于回测 / 实盘信号</text>
+  <path d="M500,397 L500,423" fill="none" stroke="#7c8698" stroke-width="2" marker-end="url(#ar)"/>
+</svg>
+</div>
+<div class="note">关键点：<span class="g">裁判（因子池）给的分不是「单公式准不准」，而是「整个池子组合起来准不准」</span>。这就逼着智能体去找能和老公式互补的新公式，而不是重复造轮子。</div>
+
+<!-- ============ 3 ============ -->
+<h2 id="s3">3. 核心机制：智能体怎么「写」一个公式</h2>
+<p>这是整个项目最巧的地方。它不用神经网络直接吐出一串公式文本（那样容易产生语法错误），而是把公式拆成<span class="k">一个个零件（token）</span>，像搭积木一样一次放一个。零件分 5 类：</p>
+<table>
+  <tr><th>零件类型</th><th>例子</th><th>作用</th></tr>
+  <tr><td>算子 Operator</td><td><code>Add</code> <code>Mean</code> <code>Corr</code> <code>Ref</code></td><td>对数据做运算，分一元/二元/滚动/双序列滚动四类</td></tr>
+  <tr><td>行情特征 Feature</td><td><code>$close</code> <code>$volume</code></td><td>开、收、高、低、成交量、均价 6 种</td></tr>
+  <tr><td>常数 Constant</td><td><code>0.5</code> <code>-10</code></td><td>14 个预设常数</td></tr>
+  <tr><td>时间跨度 DeltaTime</td><td><code>5d</code> <code>20d</code></td><td>滚动窗口用几天（1/5/10/20/40）</td></tr>
+  <tr><td>结束符 SEP</td><td><code>[SEP]</code></td><td>宣布「公式搭完了，给我打分」</td></tr>
+</table>
+
+<h3>搭积木过程示意（以 <code>Sub(Mean($close,5d), $close)</code> 为例）</h3>
+<div class="flow">
+<svg viewBox="0 0 1000 300" xmlns="http://www.w3.org/2000/svg">
+  <defs><marker id="ar2" markerWidth="10" markerHeight="10" refX="9" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#7c8698"/></marker></defs>
+  <text x="20" y="28" class="lbl" style="fill:#5aa9ff">时间线 → 每走一步把零件压进栈；遇到算子就从栈顶弹出若干个零件合并成一棵子树</text>
+  <!-- steps -->
+  <g>
+    <rect x="20" y="50" width="110" height="56" rx="8" fill="#12325a" stroke="#5aa9ff"/>
+    <text x="75" y="74" text-anchor="middle" class="box-t">$close</text><text x="75" y="92" text-anchor="middle" class="box-s">栈: [$close]</text>
+
+    <rect x="160" y="50" width="110" height="56" rx="8" fill="#12325a" stroke="#5aa9ff"/>
+    <text x="215" y="74" text-anchor="middle" class="box-t">5d</text><text x="215" y="92" text-anchor="middle" class="box-s">栈: [$close, 5d]</text>
+
+    <rect x="300" y="50" width="130" height="56" rx="8" fill="#3a1d54" stroke="#b28bff"/>
+    <text x="365" y="74" text-anchor="middle" class="box-t">Mean</text><text x="365" y="92" text-anchor="middle" class="box-s">弹出2个→合并子树</text>
+
+    <rect x="460" y="50" width="130" height="56" rx="8" fill="#12325a" stroke="#5aa9ff"/>
+    <text x="525" y="74" text-anchor="middle" class="box-t">$close</text><text x="525" y="92" text-anchor="middle" class="box-s">栈: [Mean子树, $close]</text>
+
+    <rect x="620" y="50" width="130" height="56" rx="8" fill="#3a1d54" stroke="#b28bff"/>
+    <text x="685" y="74" text-anchor="middle" class="box-t">Sub</text><text x="685" y="92" text-anchor="middle" class="box-s">弹出2个→合并</text>
+
+    <rect x="780" y="50" width="100" height="56" rx="8" fill="#4a3410" stroke="#ffc861"/>
+    <text x="830" y="74" text-anchor="middle" class="box-t">SEP</text><text x="830" y="92" text-anchor="middle" class="box-s">结束→打分</text>
+  </g>
+  <g stroke="#7c8698" stroke-width="2" marker-end="url(#ar2)">
+    <line x1="130" y1="78" x2="158" y2="78"/><line x1="270" y1="78" x2="298" y2="78"/>
+    <line x1="430" y1="78" x2="458" y2="78"/><line x1="590" y1="78" x2="618" y2="78"/>
+    <line x1="750" y1="78" x2="778" y2="78"/>
+  </g>
+  <!-- tree -->
+  <text x="20" y="150" class="lbl" style="fill:#4fd1a5">最终栈里只剩 1 棵合法表达式树：</text>
+  <g font-family="monospace" font-size="14" fill="#e6e9f0">
+    <text x="500" y="182" text-anchor="middle">Sub</text>
+    <text x="360" y="220" text-anchor="middle">Mean</text><text x="640" y="220" text-anchor="middle">$close</text>
+    <text x="300" y="258" text-anchor="middle">$close</text><text x="420" y="258" text-anchor="middle">5d</text>
+  </g>
+  <g stroke="#4fd1a5" stroke-width="1.6" fill="none">
+    <path d="M495,190 L365,214"/><path d="M505,190 L635,214"/>
+    <path d="M355,228 L305,252"/><path d="M370,228 L415,252"/>
+  </g>
+  <text x="730" y="182" class="lbl">= 今天价 - 近5天均价</text>
+  <text x="730" y="202" class="lbl">短周期反转信号</text>
+</svg>
+</div>
+<div class="grid2">
+  <div class="card"><h3>智能体的大脑</h3>
+    <code>LSTMSharedNet</code>（默认）或 <code>TransformerSharedNet</code>。把当前已搭的 token 序列做 embedding + 位置编码，
+    读出整体表征，再交给 PPO 决定下一个选哪个零件。</div>
+  <div class="card"><h3>为什么用 MaskablePPO</h3>
+    普通 PPO 会在非法动作上浪费学习。<code>sb3_contrib</code> 的 MaskablePPO 直接把非法动作的概率屏蔽，
+    <span class="g">保证每一步生成的公式语法都对</span>，极大提高采样效率。</div>
+</div>
+
+<!-- ============ 4 ============ -->
+<h2 id="s4">4. 因子池与「协同」：为什么单打独斗不行</h2>
+<p>论文的核心贡献就在这个 <code>LinearAlphaPool</code>（线性因子池）。它维护一组公式和一个线性模型，
+新公式想进池，要过好几关；进来后还要重新算每个人的权重，表现最差的会被踢出去。流程如下。</p>
+<div class="flow">
+<svg viewBox="0 0 1000 520" xmlns="http://www.w3.org/2000/svg">
+  <defs><marker id="ar3" markerWidth="10" markerHeight="10" refX="9" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#7c8698"/></marker></defs>
+  <rect x="380" y="18" width="240" height="46" rx="9" fill="#123f33" stroke="#4fd1a5"/>
+  <text x="500" y="46" text-anchor="middle" class="box-t">智能体交来一条新公式</text>
+
+  <rect x="380" y="92" width="240" height="50" rx="9" fill="#171a21" stroke="#2b3140"/>
+  <text x="500" y="114" text-anchor="middle" class="box-t">算单因子 IC</text>
+  <text x="500" y="132" text-anchor="middle" class="box-s">和「未来20日收益」的相关性</text>
+
+  <rect x="380" y="170" width="240" height="50" rx="9" fill="#171a21" stroke="#2b3140"/>
+  <text x="500" y="192" text-anchor="middle" class="box-t">算互相关 Mutual IC</text>
+  <text x="500" y="210" text-anchor="middle" class="box-s">和池里每个老公式比相似度</text>
+
+  <!-- decision -->
+  <rect x="400" y="248" width="200" height="46" rx="9" fill="#4a3410" stroke="#ffc861"/>
+  <text x="500" y="276" text-anchor="middle" class="box-t">太像老公式(&gt;0.99)?</text>
+  <path d="M600,271 L700,271" fill="none" stroke="#ff7ba6" stroke-width="2" marker-end="url(#ar3)"/>
+  <text x="710" y="266" class="lbl" style="fill:#ff7ba6">是 → 丢弃</text>
+  <text x="710" y="284" class="lbl" style="fill:#ff7ba6">reward 不给分</text>
+
+  <path d="M500,294 L500,318" fill="none" stroke="#7c8698" stroke-width="2" marker-end="url(#ar3)"/>
+  <text x="512" y="312" class="lbl">否，纳入</text>
+
+  <rect x="350" y="322" width="300" height="50" rx="9" fill="#3a1d54" stroke="#b28bff"/>
+  <text x="500" y="344" text-anchor="middle" class="box-t">重新优化全体权重</text>
+  <text x="500" y="362" text-anchor="middle" class="box-s">Adam 最小化: 组合误差 + L1稀疏(3种目标可选)</text>
+
+  <rect x="350" y="400" width="300" height="50" rx="9" fill="#171a21" stroke="#2b3140"/>
+  <text x="500" y="422" text-anchor="middle" class="box-t">池子满了? 踢掉 |权重| 最小的</text>
+  <text x="500" y="440" text-anchor="middle" class="box-s">把名额让给更有用的新公式</text>
+
+  <rect x="350" y="478" width="300" height="34" rx="9" fill="#12325a" stroke="#5aa9ff"/>
+  <text x="500" y="500" text-anchor="middle" class="box-t">reward = 组合 IC / 目标函数提升量</text>
+
+  <g stroke="#7c8698" stroke-width="2" marker-end="url(#ar3)">
+    <line x1="500" y1="64" x2="500" y2="90"/>
+    <line x1="500" y1="142" x2="500" y2="168"/>
+    <line x1="500" y1="220" x2="500" y2="246"/>
+    <line x1="500" y1="372" x2="500" y2="398"/>
+    <line x1="500" y1="450" x2="500" y2="476"/>
+  </g>
+</svg>
+</div>
+<p>因子池有 3 种「打分口味」（对应 3 个子类），可以在配置里切换：</p>
+<table>
+  <tr><th>池类型</th><th>优化目标</th><th>大白话</th></tr>
+  <tr><td><code>MseAlphaPool</code></td><td>组合 IC 的均方误差 + L1</td><td>最常用。追求「组合起来和目标最像」，L1 让没用的因子权重归零</td></tr>
+  <tr><td><code>MeanStdAlphaPool</code>（ICIR）</td><td>IC 均值 / IC 标准差</td><td>追求「又准又稳」，不满足于平均高，还要波动小</td></tr>
+  <tr><td><code>MeanStdAlphaPool</code>（LCB）</td><td>均值 − β×标准差</td><td>更保守，只看 IC 的下限，适合怕翻车的场景</td></tr>
+</table>
+<div class="note">这套「加一个、重算权重、踢最差」的机制，本质是在做一个<span class="a">带去重的贪心特征选择</span>。互相关阈值 0.99 是去重闸门，L1 正则 + 按权重踢人是精简闸门。</div>
+
+<!-- ============ 5 ============ -->
+<h2 id="s5">5. 数据流水线：从行情到打分</h2>
+<p>数据层用微软的 Qlib 做底座，但股价数据实际从 baostock 下载（作者说 Qlib 自带数据不够新/不够真）。所有计算都在 GPU 张量上做，能整批整批地算 IC。</p>
+<div class="flow">
+<svg viewBox="0 0 1000 250" xmlns="http://www.w3.org/2000/svg">
+  <defs><marker id="ar4" markerWidth="10" markerHeight="10" refX="9" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#7c8698"/></marker></defs>
+  <rect x="15" y="40" width="150" height="60" rx="9" fill="#12325a" stroke="#5aa9ff"/>
+  <text x="90" y="64" text-anchor="middle" class="box-t">baostock 下载</text>
+  <text x="90" y="84" text-anchor="middle" class="box-s">fetch_baostock_data.py</text>
+
+  <rect x="205" y="40" width="150" height="60" rx="9" fill="#12325a" stroke="#5aa9ff"/>
+  <text x="280" y="64" text-anchor="middle" class="box-t">Qlib 二进制库</text>
+  <text x="280" y="84" text-anchor="middle" class="box-s">~/.qlib/...cn_data</text>
+
+  <rect x="395" y="40" width="170" height="60" rx="9" fill="#12325a" stroke="#5aa9ff"/>
+  <text x="480" y="64" text-anchor="middle" class="box-t">StockData</text>
+  <text x="480" y="84" text-anchor="middle" class="box-s">张量 + 日期/股票索引</text>
+
+  <rect x="605" y="40" width="170" height="60" rx="9" fill="#3a1d54" stroke="#b28bff"/>
+  <text x="690" y="64" text-anchor="middle" class="box-t">evaluate + unfold</text>
+  <text x="690" y="84" text-anchor="middle" class="box-s">滚动窗口向量化</text>
+
+  <rect x="815" y="40" width="170" height="60" rx="9" fill="#3a1d54" stroke="#b28bff"/>
+  <text x="900" y="64" text-anchor="middle" class="box-t">normalize_by_day</text>
+  <text x="900" y="84" text-anchor="middle" class="box-s">按天去均值除标准差</text>
+
+  <g stroke="#7c8698" stroke-width="2" marker-end="url(#ar4)">
+    <line x1="165" y1="70" x2="203" y2="70"/><line x1="355" y1="70" x2="393" y2="70"/>
+    <line x1="565" y1="70" x2="603" y2="70"/><line x1="775" y1="70" x2="813" y2="70"/>
+  </g>
+
+  <!-- second row -->
+  <rect x="395" y="160" width="380" height="56" rx="9" fill="#171a21" stroke="#2b3140"/>
+  <text x="585" y="183" text-anchor="middle" class="box-t">QLibStockDataCalculator：算 IC / Rank IC / 组合 IC</text>
+  <text x="585" y="203" text-anchor="middle" class="box-s">batch_pearsonr / batch_spearmanr（按天，跳 NaN）</text>
+  <path d="M900,100 L900,188 L777,188" fill="none" stroke="#7c8698" stroke-width="2" marker-end="url(#ar4)"/>
+
+  <rect x="15" y="160" width="320" height="56" rx="9" fill="#123f33" stroke="#4fd1a5"/>
+  <text x="175" y="183" text-anchor="middle" class="box-t">训练 / 验证 / 测试 按时间段切开</text>
+  <text x="175" y="203" text-anchor="middle" class="box-s">2012–2021 训练 · 2022–2023 分段测试</text>
+</svg>
+</div>
+<p>一个小细节：<span class="k">每个算子的 <code>evaluate</code> 用 <code>tensor.unfold</code> 把滚动窗口一次性展开成 <code>(天数, 股票, 窗口)</code></span>，
+所以滚动类算子（均值、方差、相关等）都是矩阵运算，速度很快，不用一个个循环天数。</p>
+
+<!-- ============ 6 ============ -->
+<h2 id="s6">6. 升级版 HARLA：LLM + RL 混合</h2>
+<p>README 里引用了 2026 年的一篇 extension（HARLA）。思路很接地气：<span class="v">强化学习虽然稳，但偶尔会「钻牛角尖」；大语言模型读得多、点子多，但会出错、不稳定</span>。
+那就让两者搭伙——平时 RL 自己跑，每隔一段时间（默认 2.5 万步）请 LLM 来「会诊」一次。</p>
+<div class="flow">
+<svg viewBox="0 0 1000 360" xmlns="http://www.w3.org/2000/svg">
+  <defs><marker id="ar5" markerWidth="10" markerHeight="10" refX="9" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#7c8698"/></marker></defs>
+  <rect x="30" y="30" width="200" height="54" rx="9" fill="#123f33" stroke="#4fd1a5"/>
+  <text x="130" y="54" text-anchor="middle" class="box-t">RL 正常训练</text>
+  <text x="130" y="72" text-anchor="middle" class="box-s">MaskablePPO 自己写公式</text>
+
+  <rect x="300" y="30" width="220" height="54" rx="9" fill="#171a21" stroke="#2b3140"/>
+  <text x="410" y="54" text-anchor="middle" class="box-t">每 25000 步触发一次</text>
+  <text x="410" y="72" text-anchor="middle" class="box-s">CustomCallback._try_use_llm</text>
+
+  <rect x="600" y="30" width="210" height="54" rx="9" fill="#4a3410" stroke="#ffc861"/>
+  <text x="705" y="54" text-anchor="middle" class="box-t">先删掉最差的 N 个</text>
+  <text x="705" y="72" text-anchor="middle" class="box-s">leave_only(重要公式)</text>
+
+  <g stroke="#7c8698" stroke-width="2" marker-end="url(#ar5)">
+    <line x1="230" y1="57" x2="298" y2="57"/><line x1="520" y1="57" x2="598" y2="57"/>
+  </g>
+
+  <!-- LLM report loop -->
+  <rect x="120" y="140" width="760" height="150" rx="12" fill="#3a1d54" stroke="#b28bff" stroke-dasharray="6 4"/>
+  <text x="145" y="164" class="lbl" style="fill:#dcbcff">LLM 顾问回合（DefaultInteraction）</text>
+
+  <rect x="150" y="178" width="180" height="50" rx="8" fill="#1e222b" stroke="#b28bff"/>
+  <text x="240" y="200" text-anchor="middle" class="box-t">生成诊断报告</text>
+  <text x="240" y="218" text-anchor="middle" class="box-s">公式+权重+IC+测试集</text>
+
+  <rect x="400" y="178" width="200" height="50" rx="8" fill="#1e222b" stroke="#b28bff"/>
+  <text x="500" y="200" text-anchor="middle" class="box-t">Prompt：换掉没用的</text>
+  <text x="500" y="218" text-anchor="middle" class="box-s">生成新公式(每行一条)</text>
+
+  <rect x="670" y="178" width="180" height="50" rx="8" fill="#1e222b" stroke="#b28bff"/>
+  <text x="760" y="200" text-anchor="middle" class="box-t">解析 + 校验</text>
+  <text x="760" y="218" text-anchor="middle" class="box-s">safe_parse_list</text>
+
+  <g stroke="#b28bff" stroke-width="2" marker-end="url(#ar5)">
+    <line x1="330" y1="203" x2="398" y2="203"/><line x1="600" y1="203" x2="668" y2="203"/>
+  </g>
+
+  <rect x="330" y="248" width="340" height="30" rx="8" fill="#4a3410" stroke="#ffc861"/>
+  <text x="500" y="268" text-anchor="middle" class="box-s">pool.bulk_edit：加入 LLM 公式 → 测 IC → 反馈给 prompt（可多轮迭代）</text>
+
+  <path d="M705,84 L705,120 L500,120 L500,176" fill="none" stroke="#7c8698" stroke-width="2" marker-end="url(#ar5)"/>
+  <path d="M760,228 L860,228 L860,110 L130,110 L130,82" fill="none" stroke="#4fd1a5" stroke-width="2" marker-end="url(#ar5)"/>
+  <text x="470" y="106" class="lbl" style="fill:#4fd1a5">新公式入池后，RL 继续训练</text>
+</svg>
+</div>
+<p>还有两个纯 LLM 的实验脚本：<code>llm_only.py</code>（完全靠 LLM 迭代生成，不用 RL）、<code>llm_test_validity.py</code>（测试不同系统提示词对「生成合法公式成功率」的影响——备注里写着成功率约 80~90%）。</p>
+<div class="note">值得注意：<code>build_chat_client</code> 里写的是中科院的内部 API 地址 <code>api.ai.cs.ac.cn</code>。想在自己机器上跑 LLM 功能，得把它换成你自己的 OpenAI 兼容接口（或改 <code>llama_cpp_client</code> 走本地模型）。</div>
+
+<!-- ============ 7 ============ -->
+<h2 id="s7">7. 四种生成方法横向对比</h2>
+<p>项目把 4 种「自动写公式」的方法放在同一个框架里对比，共用同一套数据、算子、因子池和评价标准——这是它作为研究代码很有价值的一点。</p>
+<table>
+  <tr><th>方法</th><th>入口</th><th>怎么找公式</th><th>特点</th></tr>
+  <tr><td><span class="pill rl">RL / AlphaGen</span></td><td><code>scripts/rl.py</code></td><td>智能体一步步搭公式，因子池打分反馈</td><td>样本效率高、能保证合法、显式优化「协同」；主推方法</td></tr>
+  <tr><td><span class="pill gp">遗传规划 GP</span></td><td><code>gp.py</code></td><td>改造版 gplearn，种群进化 + 交叉变异</td><td>经典基线；用缓存去重，靠高频出现的公式组池</td></tr>
+  <tr><td><span class="pill dso">深度符号回归 DSO</span></td><td><code>dso.py</code></td><td>改造版 DSO，用 RNN 策略采表达式</td><td>另一类深度学习基线；把因子池当奖励函数</td></tr>
+  <tr><td><span class="pill llm">LLM / HARLA</span></td><td><code>scripts/llm_only.py</code></td><td>把池子表现写成报告喂给大模型，让它改公式</td><td>最新扩展；点子多但要花 API 钱、受提示词影响大</td></tr>
+</table>
+
+<!-- ============ 8 ============ -->
+<h2 id="s8">8. 代码地图（每个文件夹干嘛）</h2>
+<table>
+  <tr><th>路径</th><th>职责（大白话）</th></tr>
+  <tr><td><code>alphagen/data/</code></td><td>核心数据结构：表达式树 expression、零件 tokens、拼树的栈 tree、文本解析器 parser、打分接口 calculator</td></tr>
+  <tr><td><code>alphagen/rl/</code></td><td>强化学习部分：环境 env（核心逻辑 + 动作屏蔽包装）、策略网络 policy</td></tr>
+  <tr><td><code>alphagen/models/</code></td><td>因子池：alpha_pool 抽象 + linear_alpha_pool（协同核心）</td></tr>
+  <tr><td><code>alphagen/utils/</code></td><td>相关系数、日志、随机种子、PyTorch 小工具</td></tr>
+  <tr><td><code>alphagen_qlib/</code></td><td>Qlib 适配层：读数据 stock_data、算分 calculator、交易策略 strategy</td></tr>
+  <tr><td><code>alphagen_generic/</code></td><td>给 GP/DSO 基线用的算子和特征定义</td></tr>
+  <tr><td><code>alphagen_llm/</code></td><td>LLM 客户端（OpenAI / llama.cpp）、系统提示词、交互迭代逻辑</td></tr>
+  <tr><td><code>gplearn/</code> <code>dso/</code></td><td>两个改过端的基线框架源码（基本不用改）</td></tr>
+  <tr><td><code>data_collection/</code></td><td>从 baostock 抓数据、转 Qlib 格式的脚本</td></tr>
+  <tr><td><code>scripts/</code></td><td>实验总入口（rl / llm_only / llm_test_validity），用 fire 传参</td></tr>
+  <tr><td><code>gp.py</code> <code>dso.py</code></td><td>基线实验脚本</td></tr>
+  <tr><td><code>backtest.py</code> <code>trade_decision.py</code></td><td>实验性回测：TopkDropout 策略，输出夏普/年化/回撤</td></tr>
+</table>
+
+<!-- ============ 9 ============ -->
+<h2 id="s9">9. 怎么跑起来</h2>
+<div class="card">
+  <p><b>① 装依赖</b>（注意版本比较老，建议用虚拟环境 / conda，Python 3.8 左右）</p>
+  <code>pip install -r requirements.txt</code>
+  <p><b>② 准备数据</b>：先按 Qlib 官方文档初始化元数据，再跑 <code>python data_collection/fetch_baostock_data.py</code> 下载股价，默认存到 <code>~/.qlib/qlib_data/cn_data_baostock_fwdadj</code>。</p>
+  <p><b>③ 跑主实验</b>（要在项目根目录，用 <code>-m</code> 模块方式）：</p>
+  <code>python -m scripts.rl --pool_capacity 20 --instruments csi300 --random_seeds 0</code>
+  <p><b>④ 看结果</b>：模型 checkpoint 和因子池 <code>*.json</code> 在 <code>./out/results</code>（兼容 stable-baselines3），TensorBoard 日志在 <code>./out/tensorboard</code>，用 <code>tensorboard --logdir</code> 看曲线。</p>
+  <p><b>⑤ 想接自己的数据？</b>不用改全局，只要实现 <code>AlphaCalculator</code> 那 7 个接口（README 里有定义），把自己的计算管线适配进来即可——这是作者特意留的扩展点。</p>
+</div>
+<div class="note">常见坑：代码里 <code>device</code> 默认写死 <code>cuda:0</code>，没 GPU 要把相关地方改成 <code>cpu</code>；<code>scripts/rl.py</code> 里有个 <code>initialize_qlib("~/.qlib/qlib_data/cn_data")</code>，路径要和你实际下载的对上（README 说的是 <code>cn_data_baostock_fwdadj</code>，代码里却是 <code>cn_data</code>，注意核对）。</div>
+
+<!-- ============ 10 ============ -->
+<h2 id="s10">10. 亮点、局限与适合谁用</h2>
+<div class="grid2">
+  <div class="card"><h3 class="g">亮点</h3>
+    <ul>
+      <li>把「公式生成」建模成序列决策，<b>动作屏蔽保证 100% 合法</b></li>
+      <li>不追求单个因子，而是<b>显式优化因子池的协同/互补</b></li>
+      <li>去相关 + L1 + 动态踢除，自动精简因子数量</li>
+      <li>一套框架公平对比 RL / GP / DSO / LLM 四种方法</li>
+      <li>张量化的滚动计算和 IC 计算，速度快</li>
+      <li>提供 Calculator 适配器，方便接自有数据管线</li>
+    </ul>
+  </div>
+  <div class="card"><h3 class="p">局限 / 注意</h3>
+    <ul>
+      <li>依赖较重且版本老（qlib/torch/gym 都是旧版）</li>
+      <li>默认路径写死 <code>cn_data</code>、<code>cuda:0</code>、内部 API 地址，新手要改几处</li>
+      <li>算子集较小（20 个左右），复杂度上限 15 个 token</li>
+      <li>因子池奖励只按 IC 更新权重（代码注释里作者自己也说可改成 ICIR/LCB）</li>
+      <li>LLM 部分受提示词和 API 影响，合法率约 80~90%，且有成本</li>
+      <li>回测是实验性的，离真正实盘还有距离</li>
+    </ul>
+  </div>
+</div>
+<div class="card" style="margin-top:14px">
+  <h3>适合谁：</h3>
+  <p>做量化因子挖掘的研究者、想复现 KDD/HARLA 论文的人、想学习「RL + 符号回归 + LLM」如何结合的工程/学生。
+  如果只是想直接拿现成因子做实盘，这个项目更偏<b>研究框架</b>而不是开箱即用的产品。</p>
+</div>
+
+<div class="foot">
+  本报告基于对仓库 <code>https://github.com/ICT-FinD-Lab/alphagen</code>（master 分支，最新提交 259687e）源码的通读分析生成。
+  所有流程图为阅读代码后整理的逻辑示意，非项目官方原图。的分析口径：先看 README 定框架 → 读核心模块（expression / tokens / tree / env / policy / linear_alpha_pool）→ 对照实验入口（scripts/rl.py）核实参数与数据流。
+</div>
+
+</div>
+</body>
+</html>

@@ -1,0 +1,175 @@
+"""
+时序 IC 评价体系（替换原来的按天横截面 IC）。
+
+★ 整个改造最关键的文件 ★
+
+原版 QLibStockDataCalculator 做的是“横截面 IC”：
+    每一天，把所有股票按因子值排序，看因子值与当天收益的排名相关性；
+    再对时间取平均。它回答的是：“今天因子值高的股票，未来是否涨得更多？”
+
+单标的上没有“横截面”，只有一条时间轴，所以要换成“时序 IC”：
+    把每一天当成一个样本，看 因子_t 与 未来收益_t 的相关系数。
+    它回答的是：“因子值高的那些日子，之后是不是真的涨？”
+
+注意：因子与未来收益按 t 对齐，target[t] = close[t+h]/close[t]-1（h=预测周期）。
+"""
+from __future__ import annotations
+from typing import Optional, Sequence, Tuple
+
+import torch
+from torch import Tensor
+
+from alphagen.data.calculator import TensorAlphaCalculator
+from alphagen.data.expression import Expression
+from alphagen.utils.correlation import _rank_data_1d
+
+
+def _clean_pair(a: Tensor, b: Tensor) -> Tuple[Tensor, Tensor]:
+    """把 [T,1] 或 [T] 拉平，去掉 NaN/Inf 配对。"""
+    a = a.reshape(-1).to(torch.float64)
+    b = b.reshape(-1).to(torch.float64)
+    m = torch.isfinite(a) & torch.isfinite(b)
+    return a[m], b[m]
+
+
+def ts_pearsonr(a: Tensor, b: Tensor, min_samples: int = 20) -> float:
+    """时序 Pearson IC：corr(factor_t, target_t)。"""
+    a, b = _clean_pair(a, b)
+    if a.numel() < min_samples:
+        return 0.0
+    ac, bc = a - a.mean(), b - b.mean()
+    denom = (ac.pow(2).sum() * bc.pow(2).sum()).sqrt()
+    if denom < 1e-12:
+        return 0.0
+    return (ac * bc).sum().item() / denom.item()
+
+
+def ts_spearmanr(a: Tensor, b: Tensor, min_samples: int = 20) -> float:
+    """时序 Rank IC：对每天的因子值和目标值分别按时间排名再求相关。"""
+    a, b = _clean_pair(a, b)
+    if a.numel() < min_samples:
+        return 0.0
+    ra = _rank_data_1d(a)
+    rb = _rank_data_1d(b)
+    return ts_pearsonr(ra, rb, min_samples=min_samples)
+
+
+def newey_west_tstat(ic_series: Tensor, lags: int = 5) -> float:
+    """对一段逐期 IC 序列做 Newey-West 调整后的 t 统计量。
+
+    用途：单标的“重叠收益”（如 20 日收益每天滚动）会让相邻 IC 高度自相关，
+    直接算 mean/std 会显著高估 IC 的有效性。这里用 HAC 标准误修正。
+    ic_series: [n_periods]
+    """
+    x = ic_series.reshape(-1).to(torch.float64)
+    x = x[torch.isfinite(x)]
+    n = x.numel()
+    if n < 3:
+        return 0.0
+    mean = x.mean()
+    e = x - mean
+    gamma0 = (e * e).sum() / n
+    var = gamma0.clone()
+    for l in range(1, min(lags, n - 1) + 1):
+        gamma_l = (e[l:] * e[:-l]).sum() / n
+        w = 1.0 - l / (lags + 1.0)  # Bartlett 核
+        var += 2.0 * w * gamma_l
+    se = var.sqrt().item()          # sqrt(长期方差 long-run variance)
+    if se < 1e-12:
+        return 0.0
+    # Var(mean) = long_run_var / n  =>  t = mean / sqrt(long_run_var/n) = mean*sqrt(n)/se
+    return (mean.item() / se) * (n ** 0.5)
+
+
+class TimeSeriesAlphaCalculator(TensorAlphaCalculator):
+    """单标的时间序列因子计算器。
+
+    用法与 QLibStockDataCalculator 完全一样，只是把“按天横截面”换成“全时序”：
+        calc = TimeSeriesAlphaCalculator(data, target=Expr)
+        calc.calc_single_IC_ret(expr)      # 时序 IC
+        calc.calc_single_rIC_ret(expr)     # 时序 Rank IC
+        calc.calc_mutual_IC(e1, e2)        # 两因子时序相关性（去重用）
+        calc.calc_pool_IC_ret(exprs, w)    # 组合因子时序 IC
+
+    Parameters
+    ----------
+    data : SingleAssetData（或任何满足同名接口的容器）
+    target : Expression
+        预测目标，常用 Ref(close, -h)/close - 1（未来 h 日收益，h 为负 delta）。
+    """
+
+    def __init__(
+        self,
+        data,
+        target: Optional[Expression] = None,
+        rank_ic: bool = False,
+        min_samples: int = 20,
+    ):
+        self.data = data
+        self.min_samples = min_samples
+        self.rank_ic = rank_ic
+        if target is not None:
+            raw = target.evaluate(data)                # [n_days, 1]
+            self._target = raw
+        else:
+            self._target = None
+        super().__init__(self._target)
+
+    @property
+    def n_days(self) -> int:
+        return self.data.n_days
+
+    @property
+    def target(self) -> Tensor:
+        if self._target is None:
+            raise ValueError("必须先设置 target 才能计算非 mutual 的 IC。")
+        return self._target
+
+    def evaluate_alpha(self, expr: Expression) -> Tensor:
+        """因子求值。单标的下不再按天横截面标准化（那会把因子归零）。
+
+        这里可选地做“按时间”的标准化：去均值、除以时序标准差。
+        IC 是相关系数，对线性缩放不敏感，所以标准化与否不影响单因子 IC；
+        但组合多因子时统一量纲有帮助，故默认做全时序 z-score（仅在求值/评价阶段）。
+        """
+        v = expr.evaluate(self.data)                   # [n_days, 1]
+        v = v.to(torch.float64)
+        mask = torch.isfinite(v)
+        if mask.any():
+            mean = v[mask].mean()
+            std = v[mask].std()
+            if torch.isfinite(std) and std > 1e-12:
+                v = (v - mean) / std
+        v[~mask] = float("nan")
+        return v
+
+    def _calc_IC(self, value1: Tensor, value2: Tensor) -> float:
+        if self.rank_ic:
+            return ts_spearmanr(value1, value2, self.min_samples)
+        return ts_pearsonr(value1, value2, self.min_samples)
+
+    def _calc_rIC(self, value1: Tensor, value2: Tensor) -> float:
+        return ts_spearmanr(value1, value2, self.min_samples)
+
+    # ---- 保留给需要逐期 IC 的场景（例如 MeanStdAlphaPool / ICIR）----
+    def calc_ic_series(self, expr: Expression, period: int = 20) -> Tensor:
+        """把时间切成若干段，每段算一次时序 IC，返回 IC 序列。
+
+        period 建议 >= 预测周期 h，并用不重叠切分以减弱重叠收益带来的自相关。
+        """
+        fac = self.evaluate_alpha(expr).reshape(-1)
+        tgt = self.target.reshape(-1)
+        n = fac.numel()
+        ics = []
+        for s in range(0, n, period):
+            e = min(s + period, n)
+            ic = self._calc_IC(fac[s:e], tgt[s:e])
+            ics.append(ic)
+        return torch.tensor(ics, dtype=torch.float64)
+
+    def calc_icir(self, expr: Expression, period: int = 20) -> float:
+        ic = self.calc_ic_series(expr, period)
+        if ic.numel() < 2:
+            return 0.0
+        std = ic.std().item()
+        return ic.mean().item() / std if std > 1e-12 else 0.0

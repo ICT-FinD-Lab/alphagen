@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AlphaGen 单标的因子挖掘改造指南</title>
+<style>
+  :root{
+    --bg:#0f1115;--panel:#171a21;--panel2:#1e222b;--line:#2b3140;
+    --ink:#e6e9f0;--sub:#a8b0c0;--muted:#7c8698;
+    --blue:#5aa9ff;--green:#4fd1a5;--amber:#ffc861;--pink:#ff7ba6;--purple:#b28bff;--red:#ff6b6b;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    line-height:1.75;font-size:15px}
+  .wrap{max-width:1120px;margin:0 auto;padding:40px 22px 90px}
+  h1{font-size:32px;margin:0 0 6px}
+  .sub{color:var(--sub);margin-bottom:24px}
+  .badge{display:inline-block;background:var(--panel2);border:1px solid var(--line);
+    border-radius:999px;padding:3px 12px;font-size:12px;color:var(--sub);margin:2px 4px 2px 0}
+  h2{font-size:23px;margin:46px 0 14px;padding-left:12px;border-left:4px solid var(--purple)}
+  h3{font-size:17px;margin:24px 0 8px;color:var(--ink)}
+  p{margin:9px 0}
+  .lead{background:linear-gradient(135deg,#241a33,#171a21);border:1px solid #4a3a60;
+    border-radius:16px;padding:20px 24px;font-size:16px}
+  .lead b{color:var(--amber)}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px 20px;margin:14px 0}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+  @media(max-width:780px){.grid2,.grid3{grid-template-columns:1fr}}
+  .k{color:var(--blue);font-weight:700}.g{color:var(--green);font-weight:700}
+  .a{color:var(--amber);font-weight:700}.p{color:var(--pink);font-weight:700}
+  .r{color:var(--red);font-weight:700}.v{color:var(--purple);font-weight:700}
+  table{width:100%;border-collapse:collapse;margin:12px 0;font-size:14px}
+  th,td{border:1px solid var(--line);padding:9px 12px;text-align:left;vertical-align:top}
+  th{background:var(--panel2);color:var(--sub);font-weight:600}
+  tr:nth-child(even) td{background:#141821}
+  code{background:#0b0e13;border:1px solid var(--line);border-radius:6px;
+    padding:1px 6px;font-family:"SF Mono",Consolas,monospace;font-size:12.5px;color:var(--green)}
+  pre{background:#0b0e13;border:1px solid var(--line);border-radius:10px;padding:14px 16px;
+    overflow-x:auto;font-size:12.5px;line-height:1.55}
+  pre code{background:none;border:none;padding:0;color:#cdd6e6}
+  .note{background:#1a1710;border:1px solid #4a3a12;border-radius:10px;padding:12px 16px;color:#e9d8a6;font-size:14px}
+  .danger{background:#251417;border:1px solid #5a2229;border-radius:10px;padding:12px 16px;color:#ffb3b8;font-size:14px}
+  .flow{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;margin:16px 0;overflow-x:auto}
+  svg{display:block;margin:0 auto;max-width:100%;height:auto}
+  .lbl{font-size:12px;fill:var(--sub)}
+  .box-t{fill:#e6e9f0;font-size:13px;font-weight:600}
+  .box-s{fill:#a8b0c0;font-size:11px}
+  ul{margin:8px 0;padding-left:22px}li{margin:5px 0}
+  .toc a{color:var(--blue);text-decoration:none;display:block;padding:4px 0}
+  .toc a:hover{text-decoration:underline}
+  .foot{margin-top:50px;color:var(--muted);font-size:13px;border-top:1px solid var(--line);padding-top:18px}
+  .tag{display:inline-block;border-radius:6px;padding:1px 8px;font-size:12px;font-weight:600;margin-right:4px}
+  .tag.keep{background:#123f33;color:#8ce7c8}.tag.change{background:#4a3410;color:#ffd98a}
+  .tag.new{background:#12325a;color:#9ccbff}.tag.drop{background:#4a1620;color:#ff9db0}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>AlphaGen 单标的因子挖掘改造指南</h1>
+<div class="sub">把「全市场横截面选股」改造成「单个股票 / 期货 / ETF / 加密货币的时序信号挖掘」 —— 附可运行适配代码</div>
+<div>
+  <span class="badge">横截面 → 时序</span><span class="badge">最小侵入适配层</span>
+  <span class="badge">仅改 2 个核心文件</span><span class="badge">含已跑通的自检代码</span>
+</div>
+
+<div class="lead" style="margin-top:22px">
+  <b>先说结论：</b>好消息是——这套代码 <b>80% 不用动</b>。表达式引擎、动作屏蔽、PPO 智能体、因子池全都能原样复用。
+  真正必须换的只有一块：<span class="p">评价体系</span>。原项目是「同一天，哪只股票因子高就涨得多」的<b>横截面</b>逻辑；
+  单标的上没有「同一天的其他股票」可比，必须换成「因子高的那些日子，之后是不是真的涨」的<b>时序</b>逻辑。
+  我把这块封装好了，代码放在 <code>alphagen/single_asset/</code>，已用合成数据端到端跑通。
+</div>
+
+<div class="danger" style="margin-top:16px">
+  <b>我实测确认的坑：</b>如果你不改计算器直接把单标的数据灌进去，<code>normalize_by_day</code> 会把因子全部归一成 <b>0</b>（因为一天只有 1 只股票，标准差=0），
+  <code>batch_pearsonr</code> 算出的 IC 也全是 <b>0</b>。也就是说——<span class="r">不改计算器，训练出来的东西完全是噪声</span>。
+</div>
+
+<div class="toc card">
+  <b style="color:var(--sub)">目录</b>
+  <a href="#s1">1. 核心区别：横截面 vs 时序（务必先懂）</a>
+  <a href="#s2">2. 改造总流程图</a>
+  <a href="#s3">3. 逐模块改动清单（哪些动、哪些不动）</a>
+  <a href="#s4">4. 核心改动一：时序 IC 评价体系</a>
+  <a href="#s5">5. 核心改动二：单标的数据容器</a>
+  <a href="#s6">6. 各类标的的数据接入（股/期/ETF/加密）</a>
+  <a href="#s7">7. 跑起来：命令与代码</a>
+  <a href="#s8">8. 自检结果（真实跑通输出）</a>
+  <a href="#s9">9. 陷阱清单与参数建议</a>
+  <a href="#s10">10. 已交付文件 & 后续可扩展点</a>
+</div>
+
+<!-- 1 -->
+<h2 id="s1">1. 核心区别：横截面 vs 时序（务必先懂）</h2>
+<p>这是整个改造的「总开关」。想通了这一层，后面全是水到渠成。</p>
+<div class="grid2">
+  <div class="card">
+    <h3>原项目：横截面选股 <span class="tag drop">不适用单标的</span></h3>
+    <p>数据形状 <code>[天数, 6个字段, N只股票]</code>。</p>
+    <p>每一天拿所有股票横着比：今天因子值排前面的股票，未来收益是不是也排前面？这就是 <b>IC / Rank IC</b>。</p>
+    <p>因子要先 <code>normalize_by_day</code>（按天在股票间标准化），再算日度 IC，最后对时间取平均。</p>
+    <p class="p">问题：单标的 N=1，一天只有 1 个样本，横着根本没法比 → 归一化和 IC 全部失效。</p>
+  </div>
+  <div class="card">
+    <h3>你要的：时序信号挖掘 <span class="tag keep">本次改造</span></h3>
+    <p>数据形状 <code>[天数, 6个字段, 1]</code>（股票维固定为 1）。</p>
+    <p>把「每天」当成一个样本，竖着比：因子值高的那些交易日，<b>之后的收益</b>是不是更高？</p>
+    <p>IC = <code>corr(因子[t], 未来收益[t])</code> 沿整条时间轴计算；Rank IC 用时间排名。</p>
+    <p class="g">好处：表达式、栈构建、动作屏蔽、PPO、因子池的机制完全通用，只换这一层评价。</p>
+  </div>
+</div>
+<table>
+  <tr><th>维度</th><th>原项目（横截面）</th><th>单标的（时序）</th></tr>
+  <tr><td>一个样本是</td><td>某一天的一只股票</td><td>某一天（单标的）</td></tr>
+  <tr><td>IC 怎么算</td><td>每天在 N 只股票内算相关 → 对时间平均</td><td>沿整条时间轴算 因子 vs 未来收益 相关</td></tr>
+  <tr><td>标签 target</td><td>未来 N 日收益（横截面上比较）</td><td>未来 h 根 K 线收益 <code>Ref(close,-h)/close-1</code></td></tr>
+  <tr><td>标准化</td><td>按天横截面 z-score</td><td>时序 z-score 或不做（IC 对缩放不敏感）</td></tr>
+  <tr><td>去重</td><td>因子间的横截面 IC</td><td>因子间的时序相关性</td></tr>
+  <tr><td>数据切分</td><td>按时间段</td><td>必须按时间切 + 严格训练/样本外隔离</td></tr>
+  <tr><td>统计量陷阱</td><td>截面相关</td><td>重叠收益 → IC 序列自相关 → 需 Newey-West 修正</td></tr>
+</table>
+
+<!-- 2 -->
+<h2 id="s2">2. 改造总流程图</h2>
+<p>绿色 = 原样复用，黄色 = 需替换，蓝色 = 新增适配层。可以看到真正改动集中在左侧数据入口和中间的「裁判」。</p>
+<div class="flow">
+<svg viewBox="0 0 1040 520" xmlns="http://www.w3.org/2000/svg">
+  <defs><marker id="a" markerWidth="10" markerHeight="10" refX="9" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#7c8698"/></marker></defs>
+  <!-- legend -->
+  <rect x="20" y="16" width="14" height="14" rx="3" fill="#123f33" stroke="#4fd1a5"/><text x="40" y="28" class="lbl">原样复用</text>
+  <rect x="130" y="16" width="14" height="14" rx="3" fill="#4a3410" stroke="#ffc861"/><text x="150" y="28" class="lbl">需替换</text>
+  <rect x="240" y="16" width="14" height="14" rx="3" fill="#12325a" stroke="#5aa9ff"/><text x="260" y="28" class="lbl">新增适配</text>
+
+  <!-- data source -->
+  <text x="20" y="62" class="lbl" style="fill:#5aa9ff">数据接入</text>
+  <rect x="20" y="70" width="180" height="72" rx="10" fill="#12325a" stroke="#5aa9ff"/>
+  <text x="110" y="92" text-anchor="middle" class="box-t">股/期/ETF/币</text>
+  <text x="110" y="110" text-anchor="middle" class="box-s">akshare/yfinance</text>
+  <text x="110" y="126" text-anchor="middle" class="box-s">/ccxt → CSV/Parquet</text>
+
+  <rect x="240" y="70" width="200" height="72" rx="10" fill="#12325a" stroke="#5aa9ff"/>
+  <text x="340" y="92" text-anchor="middle" class="box-t">SingleAssetData</text>
+  <text x="340" y="110" text-anchor="middle" class="box-s">data=[T,6,1], 鸭子类型</text>
+  <text x="340" y="126" text-anchor="middle" class="box-s">按时间切 train/oos</text>
+
+  <g stroke="#7c8698" stroke-width="2" marker-end="url(#a)">
+    <line x1="200" y1="106" x2="238" y2="106"/>
+  </g>
+
+  <!-- RL core box -->
+  <rect x="20" y="175" width="620" height="130" rx="14" fill="#141821" stroke="#2b3140" stroke-dasharray="6 4"/>
+  <text x="40" y="199" class="lbl" style="fill:#4fd1a5">强化学习内核 —— 全部原样复用，一行不用改</text>
+  <rect x="45" y="212" width="170" height="66" rx="9" fill="#123f33" stroke="#4fd1a5"/>
+  <text x="130" y="236" text-anchor="middle" class="box-t">Action Mask</text>
+  <text x="130" y="254" text-anchor="middle" class="box-s">动作屏蔽</text>
+  <text x="130" y="270" text-anchor="middle" class="box-s">保证公式合法</text>
+
+  <rect x="255" y="212" width="170" height="66" rx="9" fill="#123f33" stroke="#4fd1a5"/>
+  <text x="340" y="236" text-anchor="middle" class="box-t">Expression/Tree</text>
+  <text x="340" y="254" text-anchor="middle" class="box-s">token 序列 → 公式树</text>
+  <text x="340" y="270" text-anchor="middle" class="box-s">算子/特征/常数</text>
+
+  <rect x="465" y="212" width="155" height="66" rx="9" fill="#123f33" stroke="#4fd1a5"/>
+  <text x="542" y="236" text-anchor="middle" class="box-t">MaskablePPO</text>
+  <text x="542" y="254" text-anchor="middle" class="box-s">LSTM 策略网络</text>
+  <text x="542" y="270" text-anchor="middle" class="box-s">挑下一个零件</text>
+  <g stroke="#4fd1a5" stroke-width="2" marker-end="url(#a)">
+    <line x1="215" y1="245" x2="253" y2="245"/><line x1="425" y1="245" x2="463" y2="245"/>
+  </g>
+
+  <!-- evaluator -->
+  <rect x="700" y="175" width="300" height="130" rx="14" fill="#3a1d54" stroke="#b28bff"/>
+  <text x="850" y="199" text-anchor="middle" class="lbl" style="fill:#dcbcff">★ 核心替换：裁判</text>
+  <rect x="716" y="212" width="268" height="42" rx="8" fill="#4a3410" stroke="#ffc861"/>
+  <text x="850" y="232" text-anchor="middle" class="box-t">TimeSeriesAlphaCalculator</text>
+  <text x="850" y="249" text-anchor="middle" class="box-s">时序 IC / RankIC / 互相关</text>
+  <rect x="716" y="262" width="268" height="34" rx="8" fill="#4a3410" stroke="#ffc861"/>
+  <text x="850" y="284" text-anchor="middle" class="box-s">目标: corr(因子[t], 未来h日收益[t])</text>
+
+  <!-- pool -->
+  <rect x="380" y="345" width="360" height="72" rx="12" fill="#123f33" stroke="#4fd1a5"/>
+  <text x="560" y="370" text-anchor="middle" class="box-t">MseAlphaPool 因子池（原样复用）</text>
+  <text x="560" y="392" text-anchor="middle" class="box-s">单因子IC → 去重 → 入池 → Adam优化权重 → 踢最差 → 组合时序IC=reward</text>
+
+  <!-- arrows -->
+  <path d="M440,142 L340,142 L340,173" fill="none" stroke="#7c8698" stroke-width="2" marker-end="url(#a)"/>
+  <text x="250" y="160" class="lbl">喂数据</text>
+  <path d="M620,245 L698,245" fill="none" stroke="#7c8698" stroke-width="2" marker-end="url(#a)"/>
+  <text x="640" y="238" class="lbl">公式</text>
+  <path d="M850,305 L850,325 L620,325 L620,343" fill="none" stroke="#7c8698" stroke-width="2" marker-end="url(#a)"/>
+  <text x="750" y="320" class="lbl">打分</text>
+  <path d="M380,381 L120,381 L120,310 L120,280" fill="none" stroke="#ff7ba6" stroke-width="2" marker-end="url(#a)"/>
+  <text x="150" y="345" class="lbl" style="fill:#ff7ba6">reward 反馈</text>
+  <path d="M560,417 L560,470" fill="none" stroke="#7c8698" stroke-width="2" marker-end="url(#a)"/>
+
+  <rect x="330" y="472" width="460" height="36" rx="9" fill="#171a21" stroke="#2b3140"/>
+  <text x="560" y="496" text-anchor="middle" class="box-s">产出：因子池 JSON → 择时信号 → 回测（多空/单边）</text>
+</svg>
+</div>
+
+<!-- 3 -->
+<h2 id="s3">3. 逐模块改动清单</h2>
+<table>
+  <tr><th>模块</th><th>结论</th><th>说明</th></tr>
+  <tr><td><code>data/expression.py</code></td><td><span class="tag keep">不动</span></td><td>所有算子都是张量运算，股票维=1 照样算。<b>唯一例外</b>：<code>CSRank</code>（横截面排名）对单标的无意义 → 别把它加进算子表（默认 <code>config.OPERATORS</code> 里本就没有它）。</td></tr>
+  <tr><td><code>data/tree.py</code></td><td><span class="tag keep">不动</span></td><td>栈式构建表达式树，与标的数量无关。</td></tr>
+  <tr><td><code>data/tokens.py</code></td><td><span class="tag keep">不动</span></td><td>特征token仍是 $open…$vwap 6 种。</td></tr>
+  <tr><td><code>rl/env/*</code></td><td><span class="tag keep">不动</span></td><td>动作空间、mask、reward 接口都不关心几个标的。</td></tr>
+  <tr><td><code>rl/policy.py</code></td><td><span class="tag keep">不动</span></td><td>LSTM/Transformer 只处理 token 序列。</td></tr>
+  <tr><td><code>models/linear_alpha_pool.py</code></td><td><span class="tag keep">不动</span></td><td>只要「IC」换成时序口径，权重优化 <code>W'MW-2W'r+1</code> 的数学完全成立，去重/踢除照旧。<b>自检已验证</b>。</td></tr>
+  <tr><td><code>alphagen_qlib/calculator.py</code></td><td><span class="tag change">替换</span></td><td>横截面 IC → 时序 IC。<span class="g">这是改动 1</span>，见第 4 节，新文件 <code>single_asset/calculator.py</code>。</td></tr>
+  <tr><td><code>alphagen_qlib/stock_data.py</code></td><td><span class="tag change">替换</span></td><td>Qlib 面板数据 → 单标的 OHLCV。<span class="g">这是改动 2</span>，见第 5 节，新文件 <code>single_asset/data.py</code>。</td></tr>
+  <tr><td><code>scripts/rl.py</code></td><td><span class="tag new">改写入口</span></td><td>只换数据加载、计算器、时间切分三处；参考 <code>single_asset/train.py</code>。</td></tr>
+  <tr><td><code>backtest.py</code></td><td><span class="tag change">替换</span></td><td><code>TopkDropoutStrategy</code> 是多股票组合策略，单标的要改成<b>择时</b>（信号阈值→持仓/空仓/做空）。见第 9 节。</td></tr>
+  <tr><td><code>alphagen_llm/*</code></td><td><span class="tag keep">可选保留</span></td><td>LLM 提示词里的 $特征、算子说明与标的无关，可保留；只是评价仍走新计算器。</td></tr>
+  <tr><td><code>gplearn/</code> <code>dso/</code></td><td><span class="tag keep">不动</span></td><td>基线想对比时，喂新计算器即可。</td></tr>
+</table>
+
+<!-- 4 -->
+<h2 id="s4">4. 核心改动一：时序 IC 评价体系</h2>
+<p>关键技巧：新计算器<b>继承</b>原 <code>TensorAlphaCalculator</code>，只重写 <code>_calc_IC / _calc_rIC / evaluate_alpha</code> 三个方法。
+因为基类所有 <code>calc_*</code> 方法最终都落到 <code>_calc_IC</code> 上，所以改这三处，整套接口自动变成时序口径——<span class="g">因子池一行都不用改</span>。</p>
+<pre><code>class TimeSeriesAlphaCalculator(TensorAlphaCalculator):
+    def evaluate_alpha(self, expr):        # 因子求值：不再按天横截面归一化
+        v = expr.evaluate(self.data)       # [n_days, 1]
+        return (v - v.mean()) / v.std()    # 全时序 z-score（IC 对缩放不敏感）
+
+    def _calc_IC(self, a, b):  return ts_pearsonr(a, b)   # corr(因子[t], 目标[t])
+    def _calc_rIC(self, a, b): return ts_spearmanr(a, b)  # 时序 Rank IC
+    @property
+    def n_days(self): return self.data.n_days</code></pre>
+<div class="grid2">
+  <div class="card"><h3>为什么这样最省事</h3>
+    <ul>
+      <li><code>calc_single_IC_ret</code> → 内部调 <code>_calc_IC</code> ✓ 自动变时序</li>
+      <li><code>calc_mutual_IC</code>（去重）→ 调 <code>_calc_IC</code> ✓</li>
+      <li><code>calc_pool_IC_ret</code>（组合reward）→ 调 <code>_calc_IC</code> ✓</li>
+      <li><code>MseAlphaPool</code> 的协方差结构照旧成立 ✓</li>
+    </ul>
+  </div>
+  <div class="card"><h3>额外提供的统计工具</h3>
+    <ul>
+      <li><code>calc_ic_series(period)</code>：分段 IC 序列（算 ICIR 用）</li>
+      <li><code>calc_icir()</code>：IC 均值 / IC 标准差</li>
+      <li><code>newey_west_tstat()</code>：重叠收益修正后的 t 值</li>
+    </ul>
+    <p class="a">重叠收益（20日收益每天滚动）会让相邻 IC 高度自相关，t 值虚高——这是单标的最容易踩的统计坑。</p>
+  </div>
+</div>
+
+<!-- 5 -->
+<h2 id="s5">5. 核心改动二：单标的数据容器</h2>
+<p>表达式引擎只认 <code>StockData</code> 的几个属性：<code>data.data[start:stop, feat, :]</code>、<code>max_backtrack_days</code>、<code>max_future_days</code>、<code>n_days</code>、<code>n_stocks</code>、<code>device</code>。
+用「鸭子类型」造一个同名接口的类，表达式层就完全不用碰。</p>
+<pre><code>data = SingleAssetData(df, max_backtrack_days=60, max_future_days=30)
+# df 需含 date/open/high/low/close/volume；vwap 缺失时自动用典型价补齐
+# 内部 data.data 形状 = [天数, 6, 1]，股票维固定为 1
+target = Ref(close, -20) / close - 1   # 未来20根K线收益（负 delta = 前视）</code></pre>
+<div class="note">两个必须设对的参数：<b>max_backtrack_days</b> ≥ 最长回看窗口（如 <code>Mean(x,40d)</code>）；<b>max_future_days</b> ≥ 预测周期 h（否则 target 会抛 <code>OutOfDataRangeError</code>）。代码里默认 future=30，若你预测 60 日收益要相应调大。</div>
+
+<!-- 6 -->
+<h2 id="s6">6. 各类标的的数据接入</h2>
+<p>统一目标：存成一张含 <code>date / open / high / low / close / volume</code> 的 <b>CSV 或 Parquet</b>，剩下的交给 <code>load_data</code>（按扩展名自动识别 <code>.csv / .csv.gz / .parquet / .pq / .feather</code>）。各类标的只是「怎么拿到这张表」不同。</p>
+<div class="note">读写 Parquet 需要 <code>pyarrow</code>（或 <code>fastparquet</code>）：<code>pip install pyarrow</code>。自检里已验证同一份数据存成 csv 与 parquet 读出的张量<b>完全一致</b>。</div>
+<table>
+  <tr><th>标的</th><th>推荐数据源</th><th>关键注意点</th></tr>
+  <tr><td>A股个股 / ETF</td><td><code>akshare.stock_zh_a_hist(symbol, adjust="hfq")</code></td><td>用<b>后复权</b>价格，否则分红除权会污染收益率标签；ETF 同理。</td></tr>
+  <tr><td>美股 / 海外ETF</td><td><code>yfinance.download(ticker, auto_adjust=True)</code></td><td>注意时区、交易日历；列名会是多级索引，需 <code>columns.droplevel()</code>。</td></tr>
+  <tr><td>期货（国内）</td><td><code>akshare.futures_zh_daily_sina</code> 等</td><td><b>必须自己拼连续合约</b>（换月移仓），否则主力合约跳空会造成假收益。可考虑复权连续。</td></tr>
+  <tr><td>加密货币</td><td><code>ccxt</code> → <code>exchange.fetch_ohlcv(sym, timeframe)</code></td><td>24/7 无休市；可加资金费率、持仓量等特征（需扩展 FeatureType）；预测周期普遍比日线股票长。</td></tr>
+</table>
+<div class="card"><h3>扩展更多特征（可选进阶）</h3>
+  目前固定 6 个字段。想加资金费率/持仓量/情绪等：在 <code>FeatureType</code> 加枚举 → 在 <code>data.py</code> 的 <code>col_map</code> 加列映射 → 在 <code>expression.py</code> 的 <code>Operators</code> 里可选加对应算子。<span class="a">注意：改枚举会改变 token 数量，需重新训练。</span></div>
+
+<!-- 7 -->
+<h2 id="s7">7. 跑起来：命令与代码</h2>
+<div class="card">
+  <p><b>① 装依赖</b>（比原项目轻，不需要 qlib / baostock）：</p>
+  <pre><code>pip install torch numpy pandas gymnasium stable-baselines3 sb3_contrib fire</code></pre>
+  <p><b>② 先自检</b>（无需训练依赖，验证适配链路）：</p>
+  <pre><code>cd alphagen && PYTHONPATH=. python3.11 single_asset/smoke_test.py</code></pre>
+  <p><b>③ 准备数据</b>：把任意标的的 OHLCV 存成 <code>btc_1d.csv</code> 或 <code>btc_1d.parquet</code>（含 date/open/high/low/close/volume）。</p>
+  <p><b>④ 训练</b>（<code>--data</code> 按扩展名自动识别 csv/parquet；<code>--csv</code> 为兼容旧名）：</p>
+  <pre><code># Parquet（推荐：更小、读写更快、保留类型）
+PYTHONPATH=. python3.11 -m single_asset.train \
+    --data ./btc_1d.parquet --target_horizon 5 --pool_capacity 10 \
+    --train_end 2023-12-31 --oos_start 2024-01-01 --steps 100000
+
+# CSV 同样支持
+PYTHONPATH=. python3.11 -m single_asset.train --data ./btc_1d.csv --target_horizon 5</code></pre>
+  <p>产出在 <code>./out/single_asset/&lt;时间戳&gt;/</code>：模型 checkpoint + <code>*_pool.json</code>（因子公式+权重）。</p>
+</div>
+
+<!-- 8 -->
+<h2 id="s8">8. 自检结果（真实跑通输出）</h2>
+<p>以下是本指南附带代码在合成数据上<b>实际运行</b>的输出，证明「表达式引擎 + 因子池」零修改即可工作：</p>
+<pre><code>[data] data=(1200, 6, 1) n_days=1110 n_stocks=1
+[factor] close          IC=-0.1295  RankIC=-0.1780
+[factor] volume         IC=+0.0361  RankIC=+0.0306
+[factor] volume/close   IC=+0.0940  RankIC=+0.0953
+[pool] added close          -> objective=-0.1295 size=1
+[pool] added volume         -> objective=+0.1345 size=2
+[pool] added Ref(close,5d)  -> objective=+0.0000 size=2   ← 与 close 太像，被去重踢掉
+[pool] 组合时序 IC=+0.1345  RankIC=+0.1644 权重=[-0.127, 0.0337, ~0]
+[io]   csv vs parquet 数据一致: True  (两者均为 (1200,6,1))
+✅ 全链路自检通过</code></pre>
+<p class="g">注意 <code>Ref(close,5d)</code> 被自动踢掉——说明因子池的「去相关 + 踢最差」逻辑在时序口径下正常生效。这正是指南开头说的「80% 不用改」的实证。</p>
+
+<!-- 9 -->
+<h2 id="s9">9. 陷阱清单与参数建议</h2>
+<div class="grid2">
+  <div class="card"><h3 class="r">必须避开的坑</h3>
+    <ul>
+      <li><b>前视偏差</b>：<code>Ref(x,-h)</code> 前视 h 根K线；评价时 target 与因子必须按 t 对齐，最后 h 天的 target 无值要剔除。</li>
+      <li><b>重叠收益</b>：h 日收益相邻重叠 → IC 序列自相关 → 用 Newey-West 或不重叠采样修正显著性。</li>
+      <li><b>复权</b>：股票/期货必须复权连续，否则标签全是假的。</td></tr>
+      <li><b>数据切分</b>：按时间切，且有<b>间隔(purge)</b>——train 末尾与 oos 开头之间留 ≥h 天，防止标签跨越边界泄漏。</li>
+      <li><b>多重检验</b>：智能体评测上万个公式，天然过拟合；样本外 IC 大幅缩水很正常，务必留独立 OOS 段。</li>
+    </ul>
+  </div>
+  <div class="card"><h3 class="g">参数怎么选</h3>
+    <ul>
+      <li><b>target_horizon h</b>：按调仓周期。日线股票 5~20；加密可 1~50（按小时/日线）。</li>
+      <li><b>MAX_EXPR_LENGTH</b>：单标的建议 10~15，别让公式太复杂。</li>
+      <li><b>DELTA_TIMES</b>：加密可加长周期（60/120）；股票维持 1~40。</li>
+      <li><b>pool_capacity</b>：10~20 起步；太多易过拟合。</li>
+      <li><b>IC 门槛</b>：<code>ic_lower_bound</code> 可设 0.02~0.03 过滤弱因子。</li>
+      <li><b>算子</b>：去掉 <code>CSRank</code>；保留 Ref/Mean/Std/Delta/Corr 等时序算子。</li>
+    </ul>
+  </div>
+</div>
+<div class="danger"><b>回测也要改：</b>原 <code>backtest.py</code> 用的是 <code>TopkDropoutStrategy</code>（选 N 只股票构建组合），单标的上跑不通。要做<b>择时</b>：把因子池的组合信号按阈值转成仓位——股票/ETF 只能做多（信号高→持仓，低→空仓）；期货/加密可做多空（信号正→多、负→空）。同时计入手续费/滑点，加密永续还要算资金费率。</div>
+
+<!-- 10 -->
+<h2 id="s10">10. 已交付文件 & 后续可扩展点</h2>
+<table>
+  <tr><th>文件</th><th>作用</th></tr>
+  <tr><td><code>alphagen/single_asset/data.py</code></td><td>单标的数据容器 + <code>load_data</code>（csv/parquet/feather 自动识别），鸭子类型兼容表达式引擎</td></tr>
+  <tr><td><code>alphagen/single_asset/calculator.py</code></td><td>时序 IC 计算器（核心）+ 分段 IC / ICIR / Newey-West 工具</td></tr>
+  <tr><td><code>alphagen/single_asset/train.py</code></td><td>训练入口（对照 scripts/rl.py，标注了改哪三处）</td></tr>
+  <tr><td><code>alphagen/single_asset/smoke_test.py</code></td><td>端到端自检，已跑通，可作为你改造后的回归测试</td></tr>
+  <tr><td><code>alphagen/single_asset/__init__.py</code></td><td>包入口</td></tr>
+</table>
+<p><b>可以进一步做的：</b></p>
+<ul>
+  <li>把 <code>MeanStdAlphaPool</code> 适配成时序口径 → 直接优化 ICIR / LCB（更稳的目标），需在计算器里提供滚动分段 IC 序列（已有 <code>calc_ic_series</code> 打底）。</li>
+  <li>target 从「收益率」换成「收益排名 / 分位数标签」或方向分类，配合 Rank IC。</li>
+  <li>用 walk-forward 滚动训练 + 组合多标的因子池，做成一个通用的「单标的因子工厂」。</li>
+  <li>接入实盘：把因子池 JSON 的信号接到 Qlib 的 <code>SignalStrategy</code> 或自营交易接口。</li>
+</ul>
+
+<div class="foot">
+  本指南基于对 HTML 报告同款仓库（ICT-FinD-Lab/alphagen，master@259687e）源码的通读与实测。
+  <code>single_asset/</code> 下所有代码均已通过语法检查，<code>smoke_test.py</code> 已在合成数据上端到端跑通。
+  流程图为改造逻辑示意，非官方原图。核心结论：<b>只需替换「数据容器 + 计算器」，其余全部复用</b>。
+</div>
+
+</div>
+</body>
+</html>
