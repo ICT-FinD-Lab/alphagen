@@ -3,6 +3,17 @@ import os
 from collections import Counter
 from typing import Optional
 
+
+def _env(name: str, default, cast=str):
+    """读取环境变量并转型；API 通过环境变量把前端参数传进来。"""
+    v = os.environ.get(name)
+    if v is None or v == "":
+        return default
+    try:
+        return cast(v)
+    except (TypeError, ValueError):
+        return default
+
 import numpy as np
 
 from alphagen.data.expression import *
@@ -19,15 +30,16 @@ from gplearn.genetic import SymbolicRegressor
 
 funcs = [make_function(**func._asdict()) for func in generic_funcs]
 
-instruments = 'csi300'
-seed = 2
+instruments = _env("AG_GP_INSTRUMENTS", 'csi300')
+seed = int(_env("AG_GP_SEED", 2))
 reseed_everything(seed)
 
 cache = {}
-device = torch.device("cuda:0")
-initialize_qlib("~/.qlib/qlib_data/cn_data_2024h1")
-data_train = StockData(instruments, "2012-01-01", "2021-12-31", device=device)
-data_test = StockData(instruments, "2022-01-01", "2023-06-30", device=device)
+# device 可配：让无 GPU 环境也能跑基线（原来是写死 cuda:0）
+device = torch.device(_env("AG_DEVICE", "cuda:0"))
+initialize_qlib(_env("AG_QLIB_DATA", "~/.qlib/qlib_data/cn_data_2024h1"))
+data_train = StockData(instruments, _env("AG_TRAIN_START", "2012-01-01"), _env("AG_TRAIN_END", "2021-12-31"), device=device)
+data_test = StockData(instruments, _env("AG_TEST_START", "2022-01-01"), _env("AG_TEST_END", "2023-06-30"), device=device)
 calculator_train = QLibStockDataCalculator(data_train, target)
 calculator_test = QLibStockDataCalculator(data_test, target)
 
@@ -115,8 +127,8 @@ def ev():
     os.makedirs(directory, exist_ok=True)
     if generation % 4 != 0:
         return
-    capacity = 20
-    res = {"pool": capacity, "res": try_pool(capacity, mutual_ic_thres=0.7)}
+    capacity = int(_env("AG_GP_CAPACITY", 20))
+    res = {"pool": capacity, "res": try_pool(capacity, mutual_ic_thres=float(_env("AG_GP_MUTUAL_IC", 0.7)))}
     with open(f'{directory}/{generation}.json', 'w') as f:
         json.dump({'res': res, 'cache': cache}, f, indent=4)
 
@@ -130,19 +142,19 @@ if __name__ == '__main__':
     y_train = np.array([[1]])
 
     est_gp = SymbolicRegressor(
-        population_size=1000,
-        generations=40,
-        init_depth=(2, 6),
-        tournament_size=600,
-        stopping_criteria=1.,
-        p_crossover=0.3,
-        p_subtree_mutation=0.1,
-        p_hoist_mutation=0.01,
-        p_point_mutation=0.1,
-        p_point_replace=0.6,
-        max_samples=0.9,
+        population_size=int(_env("AG_GP_POPULATION", 1000)),
+        generations=int(_env("AG_GP_GENERATIONS", 40)),
+        init_depth=(int(_env("AG_GP_INIT_DEPTH_MIN", 2)), int(_env("AG_GP_INIT_DEPTH_MAX", 6))),
+        tournament_size=int(_env("AG_GP_TOURNAMENT", 600)),
+        stopping_criteria=float(_env("AG_GP_STOPPING", 1.)),
+        p_crossover=float(_env("AG_GP_P_CROSSOVER", 0.3)),
+        p_subtree_mutation=float(_env("AG_GP_P_SUBTREE", 0.1)),
+        p_hoist_mutation=float(_env("AG_GP_P_HOIST", 0.01)),
+        p_point_mutation=float(_env("AG_GP_P_POINT", 0.1)),
+        p_point_replace=float(_env("AG_GP_P_POINT_REPLACE", 0.6)),
+        max_samples=float(_env("AG_GP_MAX_SAMPLES", 0.9)),
         verbose=1,
-        parsimony_coefficient=0.,
+        parsimony_coefficient=float(_env("AG_GP_PARSIMONY", 0.)),
         random_state=seed,
         function_set=funcs,
         metric=Metric,  # type: ignore

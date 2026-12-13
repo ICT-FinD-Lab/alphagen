@@ -27,7 +27,7 @@ from stable_baselines3.common.callbacks import BaseCallback
 from alphagen.config import MAX_EXPR_LENGTH
 from alphagen.data.expression import Expression, Feature, Ref
 from alphagen_qlib.stock_data import FeatureType
-from alphagen.models.linear_alpha_pool import MseAlphaPool
+from alphagen.models.linear_alpha_pool import MseAlphaPool, MeanStdAlphaPool
 from alphagen.rl.env.wrapper import AlphaEnv
 from alphagen.rl.env.core import AlphaEnvCore
 from alphagen.rl.policy import build_features_extractor, POLICY_NETWORKS
@@ -83,6 +83,8 @@ def run(
     n_head: int = 4,
     d_ffn: int = 256,
     dropout: float = 0.1,
+    pool_type: str = "mse",
+    l1_alpha: float = 5e-3,
 ):
     """单标的时序因子挖掘。
 
@@ -134,11 +136,17 @@ def run(
     calc_train = TimeSeriesAlphaCalculator(train_data, target=target)
     calc_oos = TimeSeriesAlphaCalculator(oos_data, target=target)
 
-    pool = MseAlphaPool(
+    # ★ 因子池类型可选：mse / mean_std（原来是死代码，现暴露到前端）
+    pool_key = (pool_type or "mse").lower().replace("-", "_")
+    pool_cls = {"mse": MseAlphaPool, "mean_std": MeanStdAlphaPool}.get(pool_key)
+    if pool_cls is None:
+        raise ValueError(f"未知因子池类型 {pool_type!r}，可选: mse / mean_std")
+    print(f"[pool] 使用因子池: {pool_key} ({pool_cls.__name__}), l1_alpha={l1_alpha}")
+    pool = pool_cls(
         capacity=pool_capacity,
         calculator=calc_train,
         ic_lower_bound=None,
-        l1_alpha=5e-3,
+        l1_alpha=l1_alpha,
         device=dev,
     )
     env = AlphaEnv(pool=pool, device=dev, print_expr=True)

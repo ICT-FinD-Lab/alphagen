@@ -1,4 +1,17 @@
+import os
 import numpy as np
+
+
+def _env(name: str, default, cast=str):
+    """读取环境变量并转型；API 通过环境变量把前端参数传进来。"""
+    v = os.environ.get(name)
+    if v is None or v == "":
+        return default
+    try:
+        return cast(v)
+    except (TypeError, ValueError):
+        return default
+
 
 from alphagen.data.expression import *
 from alphagen_qlib.calculator import QLibStockDataCalculator
@@ -9,6 +22,7 @@ from alphagen.models.linear_alpha_pool import MseAlphaPool
 from alphagen.utils import reseed_everything
 from alphagen_generic.operators import funcs as generic_funcs
 from alphagen_generic.features import *
+from alphagen_qlib.stock_data import initialize_qlib
 
 
 
@@ -19,14 +33,15 @@ for v in [-30., -10., -5., -2., -1., -0.5, -0.01, 0.01, 0.5, 1., 2., 5., 10., 30
     funcs[f'Constant({v})'] = HardCodedConstant(name=f'Constant({v})', value=v)
 
 
-instruments = 'csi300'
+instruments = _env("AG_DSO_INSTRUMENTS", 'csi300')
 import sys
-seed = int(sys.argv[1])
+seed = int(_env("AG_DSO_SEED", sys.argv[1] if len(sys.argv) > 1 else 0))
 reseed_everything(seed)
 
 cache = {}
-device = torch.device('cuda:0')
-data_train = StockData(instruments, '2009-01-01', '2018-12-31', device=device)
+device = torch.device(_env("AG_DEVICE", 'cuda:0'))
+initialize_qlib(_env("AG_QLIB_DATA", "~/.qlib/qlib_data/cn_data"))
+data_train = StockData(instruments, _env("AG_TRAIN_START", '2009-01-01'), _env("AG_TRAIN_END", '2018-12-31'), device=device)
 data_valid = StockData(instruments, '2019-01-01', '2019-12-31', device=device)
 data_test = StockData(instruments, '2020-01-01', '2021-12-31', device=device)
 calculator_train = QLibStockDataCalculator(data_train, target)
@@ -40,7 +55,7 @@ if __name__ == '__main__':
     functions.function_map = funcs
 
     pool = MseAlphaPool(
-        capacity=10,
+        capacity=int(_env("AG_DSO_CAPACITY", 10)),
         calculator=calculator_train,
         ic_lower_bound=None
     )
@@ -74,8 +89,16 @@ if __name__ == '__main__':
             metric='alphagen',
             metric_params=[lambda key: ev.alpha_ev_fn(key)],
         ),
-        training={'n_samples': 20000, 'batch_size': 128, 'epsilon': 0.05},
-        prior={'length': {'min_': 2, 'max_': 20, 'on': True}}
+        training={
+            'n_samples': int(_env("AG_DSO_N_SAMPLES", 20000)),
+            'batch_size': int(_env("AG_DSO_BATCH_SIZE", 128)),
+            'epsilon': float(_env("AG_DSO_EPSILON", 0.05)),
+        },
+        prior={'length': {
+            'min_': int(_env("AG_DSO_LENGTH_MIN", 2)),
+            'max_': int(_env("AG_DSO_LENGTH_MAX", 20)),
+            'on': True,
+        }}
     )
 
     # Create the model

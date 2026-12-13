@@ -86,6 +86,18 @@ POLICY_OPTIONS = [
     {"value": "decoder", "label": "Transformer 解码器式（可对比实验）"},
 ]
 
+# 两个 RL 方法共用的因子池参数（原来 MeanStdAlphaPool 是死代码，现可选）
+POOL_PARAMS = [
+    {"key": "pool_type", "label": "因子池类型", "type": "select",
+     "options": ["mse", "mean_std"],
+     "option_labels": {"mse": "MSE（均方误差目标，默认）", "mean_std": "Mean-Std（ICIR/LCB 目标）"},
+     "default": "mse",
+     "desc": "MseAlphaPool 或 MeanStdAlphaPool（后者优化 ICIR，需更长训练）。"},
+    {"key": "l1_alpha", "label": "L1 正则系数", "type": "float",
+     "default": 0.005, "min": 0, "max": 0.1, "step": 0.001,
+     "desc": "因子权重 L1 正则，抑制过拟合；设为 0 时走更快的最小二乘解。"},
+]
+
 # 两个 RL 方法共用的网络参数。showWhen 控制前端条件显示：
 # n_head / d_ffn 仅在非 lstm 时显示。
 NETWORK_PARAMS = [
@@ -134,7 +146,7 @@ METHODS: List[Dict[str, Any]] = [
             {"key": "train_end", "label": "训练截止日", "type": "str", "default": "2023-12-31", "desc": "按时间切分训练集"},
             {"key": "oos_start", "label": "样本外起始日", "type": "str", "default": "2024-01-01", "desc": "训练/样本外严格时间隔离"},
             {"key": "seed", "label": "随机种子", "type": "int", "default": 0, "min": 0, "max": 99999, "step": 1, "desc": "固定随机性便于复现"},
-        ] + NETWORK_PARAMS,
+        ] + NETWORK_PARAMS + POOL_PARAMS,
     },
     {
         "key": "rl_harla",
@@ -152,7 +164,8 @@ METHODS: List[Dict[str, Any]] = [
             {"key": "use_llm", "label": "启用LLM(HARLA)", "type": "bool", "default": False, "desc": "训练中周期性调用大模型改因子"},
             {"key": "drop_rl_n", "label": "LLM前淘汰数", "type": "int", "default": 10, "min": 1, "max": 50, "step": 1, "desc": "调用LLM前丢弃最差的N条因子"},
             {"key": "llm_every_n_steps", "label": "LLM调用间隔(步)", "type": "int", "default": 25000, "min": 1000, "max": 200000, "step": 1000, "desc": "每N步调用一次LLM"},
-        ] + NETWORK_PARAMS,
+            {"key": "llm_replace_n", "label": "LLM替换因子数", "type": "int", "default": 3, "min": 1, "max": 20, "step": 1, "showWhen": {"use_llm": [True]}, "desc": "每次调用LLM替换的因子条数；仅启用LLM时生效"},
+        ] + NETWORK_PARAMS + POOL_PARAMS,
     },
     {
         "key": "llm_only",
@@ -169,6 +182,7 @@ METHODS: List[Dict[str, Any]] = [
             {"key": "contextful", "label": "保留上下文", "type": "bool", "default": False, "desc": "对话保留历史上下文"},
             {"key": "force_remove", "label": "强制淘汰", "type": "bool", "default": False, "desc": "强制移除最旧因子"},
             {"key": "also_report_history", "label": "报告更新历史", "type": "bool", "default": False, "desc": "把因子池更新历史也告诉LLM"},
+            {"key": "prefix", "label": "输出目录前缀", "type": "str", "default": "", "desc": "输出目录名前缀，便于区分多次实验；留空则用时间戳"},
         ],
     },
     {
@@ -186,7 +200,9 @@ METHODS: List[Dict[str, Any]] = [
             {"key": "p_crossover", "label": "交叉概率", "type": "float", "default": 0.3, "min": 0, "max": 1, "step": 0.05, "desc": "交叉算子概率"},
             {"key": "p_subtree_mutation", "label": "子树变异概率", "type": "float", "default": 0.1, "min": 0, "max": 1, "step": 0.05, "desc": "子树变异概率"},
             {"key": "capacity", "label": "因子池容量", "type": "int", "default": 20, "min": 2, "max": 100, "step": 1, "desc": "最终因子池大小"},
+            {"key": "mutual_ic_thres", "label": "去重IC阈值", "type": "float", "default": 0.7, "min": 0, "max": 1, "step": 0.05, "desc": "入池时与已有因子的相关性上限，越大越宽松"},
             {"key": "seed", "label": "随机种子", "type": "int", "default": 2, "min": 0, "max": 99999, "step": 1, "desc": "随机种子"},
+            {"key": "device", "label": "计算设备", "type": "select", "options": ["cpu", "cuda:0"], "default": "cpu", "desc": "原脚本写死 cuda:0，现可切换；需 qlib 数据环境"},
         ],
     },
     {
@@ -204,6 +220,7 @@ METHODS: List[Dict[str, Any]] = [
             {"key": "length_min", "label": "表达式最小长度", "type": "int", "default": 2, "min": 1, "max": 10, "step": 1, "desc": "先验长度下限"},
             {"key": "length_max", "label": "表达式最大长度", "type": "int", "default": 20, "min": 5, "max": 50, "step": 1, "desc": "先验长度上限"},
             {"key": "capacity", "label": "因子池容量", "type": "int", "default": 10, "min": 2, "max": 100, "step": 1, "desc": "最终因子池大小"},
+            {"key": "device", "label": "计算设备", "type": "select", "options": ["cpu", "cuda:0"], "default": "cpu", "desc": "原脚本写死 cuda:0，现可切换；需 qlib 数据环境"},
         ],
     },
 ]

@@ -12,7 +12,7 @@ from stable_baselines3.common.callbacks import BaseCallback
 
 from alphagen.data.expression import *
 from alphagen.data.parser import ExpressionParser
-from alphagen.models.linear_alpha_pool import LinearAlphaPool, MseAlphaPool
+from alphagen.models.linear_alpha_pool import LinearAlphaPool, MseAlphaPool, MeanStdAlphaPool
 from alphagen.rl.env.wrapper import AlphaEnv
 from alphagen.rl.policy import build_features_extractor, POLICY_NETWORKS
 from alphagen.utils import reseed_everything, get_logger
@@ -171,6 +171,8 @@ def run_single_experiment(
     n_head: int = 4,
     d_ffn: int = 256,
     dropout: float = 0.1,
+    pool_type: str = "mse",
+    l1_alpha: float = 5e-3,
 ):
     reseed_everything(seed)
     initialize_qlib("~/.qlib/qlib_data/cn_data")
@@ -218,12 +220,18 @@ def run_single_experiment(
     datasets = [get_dataset(*s) for s in segments]
     calculators = [QLibStockDataCalculator(d, target) for d in datasets]
 
+    pool_key = (pool_type or "mse").lower().replace("-", "_")
+    pool_cls = {"mse": MseAlphaPool, "mean_std": MeanStdAlphaPool}.get(pool_key)
+    if pool_cls is None:
+        raise ValueError(f"未知因子池类型 {pool_type!r}，可选: mse / mean_std")
+    print(f"[pool] 使用因子池: {pool_key} ({pool_cls.__name__}), l1_alpha={l1_alpha}")
+
     def build_pool(exprs: List[Expression]) -> LinearAlphaPool:
-        pool = MseAlphaPool(
+        pool = pool_cls(
             capacity=pool_capacity,
             calculator=calculators[0],
             ic_lower_bound=None,
-            l1_alpha=5e-3,
+            l1_alpha=l1_alpha,
             device=device
         )
         if len(exprs) != 0:
@@ -296,6 +304,9 @@ def main(
     n_head: int = 4,
     d_ffn: int = 256,
     dropout: float = 0.1,
+    pool_type: str = "mse",
+    l1_alpha: float = 5e-3,
+    llm_replace_n: int = 3,
 ):
     """
     :param random_seeds: Random seeds
@@ -331,6 +342,9 @@ def main(
             n_head=n_head,
             d_ffn=d_ffn,
             dropout=dropout,
+            pool_type=pool_type,
+            l1_alpha=l1_alpha,
+            llm_replace_n=llm_replace_n,
         )
 
 

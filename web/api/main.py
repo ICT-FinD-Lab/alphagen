@@ -420,8 +420,45 @@ def _resolve_split(data_path: str, train_end: str, oos_start: str) -> tuple:
     return train_end, oos_start
 
 
+def _param_env(method_key: str, params: Dict[str, Any]) -> Dict[str, str]:
+    """GP/DSO 脚本的参数通过环境变量传入（脚本内部用 _env 读取）。
+
+    这两个基线脚本在模块级就初始化 qlib/cuda，无法简单改成 fire CLI 参数，
+    因此把前端参数映射为环境变量，由脚本读取，保证前端调节真实生效。
+    """
+    env: Dict[str, str] = {}
+    dev = str(params.get("device", "cpu"))
+    if method_key == "gp":
+        mapping = {
+            "AG_GP_SEED": "seed",
+            "AG_GP_POPULATION": "population_size",
+            "AG_GP_GENERATIONS": "generations",
+            "AG_GP_INIT_DEPTH_MIN": "init_depth_min",
+            "AG_GP_INIT_DEPTH_MAX": "init_depth_max",
+            "AG_GP_P_CROSSOVER": "p_crossover",
+            "AG_GP_P_SUBTREE": "p_subtree_mutation",
+            "AG_GP_CAPACITY": "capacity",
+            "AG_GP_MUTUAL_IC": "mutual_ic_thres",
+        }
+        env.update({ek: str(params[pk]) for ek, pk in mapping.items() if pk in params})
+    elif method_key == "dso":
+        mapping = {
+            "AG_DSO_SEED": "seed",
+            "AG_DSO_N_SAMPLES": "n_samples",
+            "AG_DSO_BATCH_SIZE": "batch_size",
+            "AG_DSO_EPSILON": "epsilon",
+            "AG_DSO_LENGTH_MIN": "length_min",
+            "AG_DSO_LENGTH_MAX": "length_max",
+            "AG_DSO_CAPACITY": "capacity",
+        }
+        env.update({ek: str(params[pk]) for ek, pk in mapping.items() if pk in params})
+    if method_key in ("gp", "dso"):
+        env["AG_DEVICE"] = dev
+    return env
+
+
 def _policy_args(params: Dict[str, Any]) -> List[str]:
-    """把策略网络(换脑子)相关参数转成命令行参数，供两个 RL 方法共用。"""
+    """把策略网络(换脑子)+因子池相关参数转成命令行参数，供两个 RL 方法共用。"""
     return [
         "--policy", str(params.get("policy", "lstm")),
         "--n_layers", str(params.get("n_layers", 2)),
@@ -429,6 +466,8 @@ def _policy_args(params: Dict[str, Any]) -> List[str]:
         "--n_head", str(params.get("n_head", 4)),
         "--d_ffn", str(params.get("d_ffn", 256)),
         "--dropout", str(params.get("dropout", 0.1)),
+        "--pool_type", str(params.get("pool_type", "mse")),
+        "--l1_alpha", str(params.get("l1_alpha", 0.005)),
     ]
 
 
@@ -470,7 +509,8 @@ def _build_command(method_key: str, params: Dict[str, Any]) -> List[str]:
                 "--use_llm", str(params.get("use_llm", False)).lower(),
                 "--alphagpt_init", str(params.get("alphagpt_init", False)).lower(),
                 "--drop_rl_n", str(params.get("drop_rl_n", 10)),
-                "--llm_every_n_steps", str(params.get("llm_every_n_steps", 25000)),] + _policy_args(params)
+                "--llm_every_n_steps", str(params.get("llm_every_n_steps", 25000)),
+                "--llm_replace_n", str(params.get("llm_replace_n", 3)),] + _policy_args(params)
     if method_key == "llm_only":
         return [py, "-m", "scripts.llm_only",
                 "--pool_size", str(params.get("pool_size", 20)),
@@ -479,7 +519,8 @@ def _build_command(method_key: str, params: Dict[str, Any]) -> List[str]:
                 "--without_weights", str(params.get("without_weights", False)).lower(),
                 "--contextful", str(params.get("contextful", False)).lower(),
                 "--force_remove", str(params.get("force_remove", False)).lower(),
-                "--also_report_history", str(params.get("also_report_history", False)).lower(),]
+                "--also_report_history", str(params.get("also_report_history", False)).lower(),
+                "--prefix", str(params.get("prefix", "")),]
     if method_key == "gp":
         return [py, "gp.py"]
     if method_key == "dso":
@@ -487,7 +528,7 @@ def _build_command(method_key: str, params: Dict[str, Any]) -> List[str]:
     raise HTTPException(400, f"未实现命令构建: {method_key}")
 
 
-def _run_task(task_id: str, cmd: List[str]):
+def _run_task(task_id: str, cmd: List[str], env_overrides: Dict[str, str] = None):
     """在线程中启动子进程，实时读日志，更新任务状态。"""
     task = TASKS[task_id]
     log_path = TASKS_DIR / f"{task_id}.log"
@@ -496,6 +537,9 @@ def _run_task(task_id: str, cmd: List[str]):
         task["started_at"] = datetime.now().isoformat()
         env = os.environ.copy()
         env["PYTHONPATH"] = str(REPO_ROOT) + os.pathsep + env.get("PYTHONPATH", "")
+        # GP/DSO 等基线脚本用环境变量传参（脚本内硬编码处已改为读环境变量）
+        for k, v in (env_overrides or {}).items():
+            env[k] = str(v)
         env["PYTHONUNBUFFERED"] = "1"
         proc = subprocess.Popen(
             cmd, cwd=str(REPO_ROOT), env=env,
@@ -536,7 +580,9 @@ def _run_task(task_id: str, cmd: List[str]):
 def train_start(req: TrainRequest):
     cmd = _build_command(req.method, req.params)
     if req.dry_run:
-        return {"ok": True, "dry_run": True, "command": " ".join(cmd)}
+        env_overrides = _param_env(req.method, req.params)
+        return {"ok": True, "dry_run": True, "command": " ".join(cmd),
+                "env": env_overrides}
     task_id = datetime.now().strftime("%Y%m%d%H%M%S") + "_" + uuid.uuid4().hex[:6]
     task = {
         "id": task_id,
@@ -551,7 +597,8 @@ def train_start(req: TrainRequest):
     }
     TASKS[task_id] = task
     (TASKS_DIR / f"{task_id}.json").write_text(json.dumps(task, ensure_ascii=False, indent=2))
-    t = threading.Thread(target=_run_task, args=(task_id, cmd), daemon=True)
+    env_overrides = _param_env(req.method, req.params)
+    t = threading.Thread(target=_run_task, args=(task_id, cmd, env_overrides), daemon=True)
     t.start()
     return {"ok": True, "task_id": task_id, "command": task["command"]}
 

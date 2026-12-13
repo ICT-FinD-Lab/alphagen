@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AlphaGen 前后端功能覆盖审查报告</title>
+<style>
+  :root{--bg:#fafafa;--fg:#18181b;--muted:#71717a;--border:#e4e4e7;--card:#fff;--accent:#2563eb;--red:#dc2626;--amber:#d97706;--green:#16a34a}
+  *{box-sizing:border-box}body{margin:0;font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--fg);line-height:1.7}
+  .wrap{max-width:1080px;margin:0 auto;padding:40px 24px 80px}
+  h1{font-size:30px;margin:0 0 8px}h2{font-size:21px;margin:38px 0 14px;padding-bottom:8px;border-bottom:2px solid var(--border)}h3{font-size:16px;margin:24px 0 10px}
+  .sub{color:var(--muted);font-size:14px;margin-bottom:28px}
+  .card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:20px 22px;margin:14px 0;box-shadow:0 1px 2px rgba(0,0,0,.03)}
+  table{width:100%;border-collapse:collapse;font-size:13.5px;margin:10px 0}th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--border);vertical-align:top}th{background:#f4f4f5;font-weight:600;color:#3f3f46}
+  code{background:#f4f4f5;padding:1px 6px;border-radius:5px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;color:#be123c}
+  .tag{display:inline-block;padding:2px 9px;border-radius:999px;font-size:11.5px;font-weight:600;color:#fff}
+  .t-red{background:var(--red)}.t-amber{background:var(--amber)}.t-green{background:var(--green)}.t-blue{background:var(--accent)}
+  .lead{font-size:15px;background:#eff6ff;border-left:4px solid var(--accent);padding:14px 18px;border-radius:0 8px 8px 0;margin:18px 0}
+  ul{padding-left:22px}li{margin:5px 0}.muted{color:var(--muted);font-size:13px}.ok{color:var(--green);font-weight:600}.warn{color:var(--amber);font-weight:600}.bad{color:var(--red);font-weight:600}
+  .stat{display:flex;gap:14px;flex-wrap:wrap;margin:16px 0}.stat div{flex:1;min-width:140px;background:#fff;border:1px solid var(--border);border-radius:10px;padding:14px 16px}.stat b{font-size:26px;display:block}.stat span{font-size:12px;color:var(--muted)}
+  .flow{background:#18181b;color:#e4e4e7;border-radius:10px;padding:16px 20px;font-family:ui-monospace,monospace;font-size:12.5px;white-space:pre-wrap;line-height:1.6;overflow-x:auto}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>AlphaGen 前后端功能覆盖审查报告</h1>
+  <div class="sub">审查时间 2026-12-13 · 起因：发现「策略网络」在后端有 3 种却只暴露了 1 种 · 方法：AST 提取入口参数 + 静态扫描 + 与 catalog / API 命令逐项对比</div>
+
+  <div class="lead">
+    <b>一句话结论：</b>确实还有同类问题，而且比策略网络更严重——<b>GP / DSO 两个基线方法的前端参数几乎全是"假开关"</b>（后端脚本把参数写死了，前端改了也不生效）；此外 <code>MeanStdAlphaPool</code> 是完整实现却从未被任何训练脚本用到的死代码。本次已全部修复并实测。
+  </div>
+
+  <div class="stat">
+    <div><b>5</b><span>发现的问题项</span></div>
+    <div><b>4</b><span>本次修复</span></div>
+    <div><b>1</b><span>如实说明(非缺陷)</span></div>
+    <div><b>16/17/8/10/8</b><span>修复后各方法参数数</span></div>
+  </div>
+
+  <h2>一、问题清单与处置</h2>
+  <table>
+    <tr><th>问题</th><th>级别</th><th>根因</th><th>处置</th></tr>
+    <tr>
+      <td><b>GP 的 8 个参数全是假暴露</b><br><span class="muted">population_size / generations / init_depth / p_crossover / p_subtree_mutation / capacity / seed…</span></td>
+      <td><span class="tag t-red">严重</span></td>
+      <td><code>gp.py</code> 把参数硬编码在 <code>SymbolicRegressor(...)</code> 里，seed 甚至写死 <code>=2</code>；API 只发 <code>[python, gp.py]</code>，一个参数都没传。</td>
+      <td class="ok">已修：脚本关键处改读环境变量，API 通过 env 注入，参数现真实生效</td>
+    </tr>
+    <tr>
+      <td><b>DSO 的 6 个参数假暴露</b><br><span class="muted">n_samples / batch_size / epsilon / length_min / length_max / capacity</span></td>
+      <td><span class="tag t-red">严重</span></td>
+      <td><code>dso.py</code> 把 <code>training=.../prior=...</code> 硬编码；API 只传了 seed（且 seed 也没接到前端值）。</td>
+      <td class="ok">已修：同上，环境变量注入</td>
+    </tr>
+    <tr>
+      <td><b>MeanStdAlphaPool 是死代码</b><br><span class="muted">catalog 里列了这个池类型，但没有任何训练脚本用它</span></td>
+      <td><span class="tag t-amber">中</span></td>
+      <td>两个 RL 脚本都写死 <code>MseAlphaPool</code>；前端 <code>POOL_TYPES</code> 展示了它却无从选择。</td>
+      <td class="ok">已修：两脚本加 <code>--pool_type</code>，真实训练验证 mean_std 可跑</td>
+    </tr>
+    <tr>
+      <td><b>llm_only 缺 prefix；RL 缺 llm_replace_n</b><br><span class="muted">后端函数有参数，catalog 没列、API 没传</span></td>
+      <td><span class="tag t-amber">中</span></td>
+      <td><code>run_experiment(prefix=...)</code>、<code>run_single_experiment(llm_replace_n=...)</code> 存在，但前端无处可调。</td>
+      <td class="ok">已修：补进 catalog 与命令拼装</td>
+    </tr>
+    <tr>
+      <td><b>回测 7 个参数里只有 2 个真正生效</b><br><span class="muted">benchmark / top_k / n_drop / deal / min_cost</span></td>
+      <td><span class="tag t-blue">非缺陷</span></td>
+      <td>这些是多股票 Qlib 回测参数，而该端点是<b>单标的择时简化回测</b>，本就不需要。属于语义错配而非遗漏。</td>
+      <td class="warn">如实保留：避免"假接线"误导；如需多股票回测应另起接口调 <code>backtest.py</code></td>
+    </tr>
+  </table>
+
+  <h2>二、这次修的"脑子"和"池"分别是什么</h2>
+  <div class="card">
+    <h3>策略网络（上一轮已做）</h3>
+    <p>后端 <code>alphagen/rl/policy.py</code> 有三个网络：<code>LSTMSharedNet</code>、<code>TransformerSharedNet</code>、<code>Decoder</code>。已通过工厂函数暴露到前端，可切换。</p>
+    <h3>因子池（本轮修）</h3>
+    <p><code>MseAlphaPool</code> 优化组合 IC 的 MSE（RL 默认）；<code>MeanStdAlphaPool</code> 优化 ICIR 或下置信界（LCB），更适合追求稳定信息比（ICIR），而且训练要更长。此前 MeanStdAlphaPool 是死代码，现在两个 RL 方法都能选。</p>
+  </div>
+
+  <h2>三、修复后的验证</h2>
+  <div class="card">
+    <table>
+      <tr><th>验证项</th><th>结果</th></tr>
+      <tr><td>语法校验（7 个改动文件）</td><td class="ok">全部通过</td></tr>
+      <tr><td>catalog 参数数</td><td>single_asset_rl=16、rl_harla=17、llm_only=8、gp=10、dso=8</td></tr>
+      <tr><td>dry_run：RL 命令带 pool_type/l1_alpha</td><td class="ok">✔ 正确</td></tr>
+      <tr><td>dry_run：GP/DSO 参数进 env</td><td class="ok">✔ AG_GP_POPULATION=500 / AG_DSO_N_SAMPLES=5000 等</td></tr>
+      <tr><td>dry_run：harla 带 llm_replace_n、llm 带 prefix</td><td class="ok">✔ 正确</td></tr>
+      <tr><td>真实训练：mean_std 池 400 步</td><td class="ok">✔ status=done，日志"使用因子池: mean_std"</td></tr>
+      <tr><td>前端渲染：参数徽章 14→16</td><td class="ok">✔ 新参数可见，无报错</td></tr>
+    </table>
+  </div>
+
+  <h2>四、仍然存在的固有限制（非本次范围）</h2>
+  <div class="card">
+    <ul>
+      <li><b>GP/DSO 需 Qlib 行情数据</b>：脚本模块级就 <code>initialize_qlib(...)</code>，本沙箱无数据无法实跑；本次只保证参数传递链路正确、语法合法。要实跑需准备 <code>~/.qlib/qlib_data/cn_data</code>。</li>
+      <li><b>config.py 全局常量只读</b>：<code>MAX_EXPR_LENGTH / MAX_EPISODE_LENGTH / REWARD_PER_STEP / DELTA_TIMES / CONSTANTS</code> 在设置页展示但没有 CLI 入口，改它们仍需改源码。设置页已诚实标注"只读展示"。</li>
+      <li><b>横截面 RL 写死 cuda:0</b>：<code>scripts/rl.py</code> 内部 device 仍为 <code>torch.device("cuda:0")</code>，无 GPU 环境需自行改。单标的 RL 用 <code>--device</code> 可切 CPU，不受影响。</li>
+      <li><b>6 个默认关闭的算子</b>（Sign/CSRank/Pow/Skew/Kurt/Rank）：catalog 已列且标 <code>enabled:false</code>，与 config 注释一致，属刻意保留，非遗漏。</li>
+    </ul>
+  </div>
+
+  <h2>五、审查方法（可复现）</h2>
+  <div class="flow">1) AST 提取所有脚本入口函数签名 → 得到后端真实可调参数全集
+2) 静态扫描模块级硬编码(gp.py / dso.py / backtest.py) → 识别"参数写死"
+3) 导入 web.api.catalog.CATALOG → 得到前端声明的参数
+4) grep web/api/main.py 的 "--xxx" → 得到 API 实际传参
+5) 三方对比：后端有∧前端无 = 遗漏；前端有∧API未传 = 假暴露</div>
+
+  <p class="muted" style="margin-top:30px">本报告由代码静态审查 + 端到端实测生成；流程图与结论基于当前仓库快照。修复已提交到 fork。</p>
+</div>
+</body>
+</html>
