@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 from qlib.contrib.strategy.signal_strategy import BaseSignalStrategy
 from qlib.backtest.decision import Order, OrderDir, TradeDecisionWO
-from alphagen.trade.base import StockCode, StockPosition, StockSignal, StockStatus
+from alphagen.trade.base import StockCode, StockSignal
 
 from alphagen.trade.strategy import Strategy
 

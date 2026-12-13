@@ -1,5 +1,5 @@
 from enum import IntEnum
-from typing import Dict, NamedTuple, Optional, Type
+from typing import Optional
 
 import pandera as pa
 

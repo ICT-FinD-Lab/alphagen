@@ -16,16 +16,13 @@
 import os
 import json
 from datetime import datetime
-from typing import List
 
 import fire
-import numpy as np
 import torch
 from sb3_contrib.ppo_mask import MaskablePPO
 from stable_baselines3.common.callbacks import BaseCallback
 
-from alphagen.config import MAX_EXPR_LENGTH
-from alphagen.data.expression import Expression, Feature, Ref
+from alphagen.data.expression import Feature, Ref
 from alphagen_qlib.stock_data import FeatureType
 from alphagen.models.linear_alpha_pool import MseAlphaPool, MeanStdAlphaPool
 from alphagen.rl.env.wrapper import AlphaEnv

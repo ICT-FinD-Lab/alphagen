@@ -17,7 +17,7 @@ from alphagen_qlib.calculator import QLibStockDataCalculator
 from alphagen_qlib.stock_data import StockData, initialize_qlib
 from alphagen_generic.features import target
 from alphagen_llm.client import OpenAIClient, ChatConfig
-from alphagen_llm.prompts.interaction import DefaultInteraction, DefaultReport
+from alphagen_llm.prompts.interaction import DefaultInteraction
 from alphagen_llm.prompts.system_prompt import EXPLAIN_WITH_TEXT_DESC
 from alphagen.utils import get_logger
 from alphagen.utils.misc import pprint_arguments
@@ -91,7 +91,7 @@ def run_experiment(
 
     args = pprint_arguments()
 
-    initialize_qlib(f"~/.qlib/qlib_data/cn_data")
+    initialize_qlib("~/.qlib/qlib_data/cn_data")
     device = torch.device(device or os.environ.get("AG_DEVICE", "cuda:0"))
     timestamp = datetime.now().strftime("%Y%m%d%H%M%S")
     prefix = str(prefix) + "-" if prefix is not None else ""

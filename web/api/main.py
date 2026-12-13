@@ -10,17 +10,15 @@ import os
 import sys
 import json
 import uuid
-import asyncio
 import subprocess
 import threading
 import traceback
 from pathlib import Path
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 from fastapi import FastAPI, UploadFile, File, HTTPException, Body
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 # 让后端能 import alphagen 包
@@ -624,7 +622,15 @@ def _run_task(task_id: str, cmd: List[str], env_overrides: Dict[str, str] = None
         task["returncode"] = rc
         task["status"] = "done" if rc == 0 else "failed"
         if rc != 0:
-            task["error"] = (lines[-1] if lines else f"exit code {rc}")
+            # 从尾部往前找真正的异常行（Traceback 最后一行通常是 "SomeError: message"），
+            # 避免只拿到 "exit code 1" 这类无诊断价值的信息
+            err_line = f"exit code {rc}"
+            for line in reversed(lines):
+                stripped = line.strip()
+                if stripped and not stripped.startswith(("Traceback", "  File ", "During handling")):
+                    err_line = stripped[:300]
+                    break
+            task["error"] = err_line
         task["finished_at"] = datetime.now().isoformat()
     except Exception as ex:
         task["status"] = "failed"

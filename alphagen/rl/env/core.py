@@ -7,7 +7,6 @@ from alphagen.data.tokens import *
 from alphagen.data.expression import *
 from alphagen.data.tree import ExpressionBuilder
 from alphagen.models.alpha_pool import AlphaPoolBase
-from alphagen.models.linear_alpha_pool import LinearAlphaPool
 from alphagen.utils import reseed_everything
 
 

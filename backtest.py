@@ -1,4 +1,4 @@
-from typing import Optional, TypeVar, Callable, Optional, Tuple
+from typing import Optional, TypeVar, Callable, Tuple
 import os
 import pickle
 import warnings

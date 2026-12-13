@@ -100,8 +100,8 @@ class CustomCallback(BaseCallback):
             rank_ic_test_mean += rank_ic_test * test_calculator.data.n_days / n_days
             self.logger.record(f'test/ic_{i}', ic_test)
             self.logger.record(f'test/rank_ic_{i}', rank_ic_test)
-        self.logger.record(f'test/ic_mean', ic_test_mean)
-        self.logger.record(f'test/rank_ic_mean', rank_ic_test_mean)
+        self.logger.record('test/ic_mean', ic_test_mean)
+        self.logger.record('test/rank_ic_mean', rank_ic_test_mean)
         self.save_checkpoint()
 
     def save_checkpoint(self):

@@ -242,6 +242,7 @@ METHODS: List[Dict[str, Any]] = [
         "entry": "single_asset.all_methods --method harla",
         "params": SINGLE_ASSET_CORE + [
             {"key": "llm_every_n_steps", "label": "干预间隔(步)", "type": "int", "default": 200, "min": 10, "max": 10000, "step": 10, "desc": "每 N 步淘汰最差因子并注入改写候选"},
+            {"key": "drop_rl_n", "label": "每轮淘汰因子数", "type": "int", "default": 10, "min": 1, "max": 50, "step": 1, "desc": "每次干预淘汰的最差 RL 因子条数"},
             {"key": "llm_replace_n", "label": "每次改写因子数", "type": "int", "default": 3, "min": 1, "max": 20, "step": 1, "desc": "每次干预改写的因子条数"},
         ],
     },
@@ -270,6 +271,7 @@ METHODS: List[Dict[str, Any]] = [
             {"key": "init_depth_max", "label": "初始深度上限", "type": "int", "default": 4, "min": 2, "max": 15, "step": 1, "desc": "表达式树初始深度上限"},
             {"key": "p_crossover", "label": "交叉概率", "type": "float", "default": 0.3, "min": 0, "max": 1, "step": 0.05, "desc": "交叉算子概率"},
             {"key": "p_subtree_mutation", "label": "变异概率", "type": "float", "default": 0.1, "min": 0, "max": 1, "step": 0.05, "desc": "子树变异概率"},
+            {"key": "mutual_ic_thres", "label": "去冗余IC阈值", "type": "float", "default": 0.7, "min": 0, "max": 1, "step": 0.05, "desc": "入选因子与池内因子的 IC 相关性超过此值则视为冗余"},
         ],
     },
     {

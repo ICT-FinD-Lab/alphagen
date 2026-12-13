@@ -1,4 +1,4 @@
-from typing import Tuple, Dict, Any, Callable
+from typing import Tuple, Dict, Any
 from abc import ABCMeta, abstractmethod
 
 import torch

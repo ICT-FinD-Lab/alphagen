@@ -72,7 +72,7 @@ Reminder: the values evaluated from different alphas may have drastically differ
 
 ### Before running
 
-All principle components of our expriment are located in [train_maskable_ppo.py](train_maskable_ppo.py).
+All principal components of the single-asset RL experiment are located in [single_asset/train.py](single_asset/train.py); the unified entry points for all five mining methods are in [single_asset/all_methods.py](single_asset/all_methods.py).
 
 These parameters may help you build an `AlphaCalculator`:
 

@@ -14,7 +14,7 @@
 注意：因子与未来收益按 t 对齐，target[t] = close[t+h]/close[t]-1（h=预测周期）。
 """
 from __future__ import annotations
-from typing import Optional, Sequence, Tuple
+from typing import Optional, Tuple
 
 import torch
 from torch import Tensor
@@ -75,7 +75,9 @@ def newey_west_tstat(ic_series: Tensor, lags: int = 5) -> float:
         w = 1.0 - l / (lags + 1.0)  # Bartlett 核
         var += 2.0 * w * gamma_l
     se = var.sqrt().item()          # sqrt(长期方差 long-run variance)
-    if se < 1e-12:
+    # se!=se 检测 NaN：有限样本下 Bartlett 加权方差可能为负，sqrt 得 NaN，
+    # 而 NaN<1e-12 为 False 会泄漏 NaN 污染 ICIR，这里一并拦截。
+    if se < 1e-12 or se != se:
         return 0.0
     # Var(mean) = long_run_var / n  =>  t = mean / sqrt(long_run_var/n) = mean*sqrt(n)/se
     return (mean.item() / se) * (n ** 0.5)

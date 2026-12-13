@@ -49,3 +49,4 @@ def _update_model_max_tokens():
     MODEL_MAX_TOKENS["gpt-3.5-turbo"] = 16385
     MODEL_MAX_TOKENS["gpt-3.5-turbo-1106"] = 16385
     MODEL_MAX_TOKENS["gpt-3.5-turbo-0125"] = 16385
+    _UPDATED = True

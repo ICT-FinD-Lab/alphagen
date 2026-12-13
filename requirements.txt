@@ -22,5 +22,17 @@ uvicorn==0.56.0
 pydantic==2.14.4
 python-multipart==0.0.34
 pyarrow==26.0.1
+# 辅助工具（被 data_collection / alphagen_llm 等模块直接 import；
+# 当前经传递依赖可用，此处显式声明以保证环境可复现，版本为实测可用版）
+loguru==0.7.3
+requests==2.34.2
+tqdm==4.70.1
+
 # 研究基线（可选，仅 research/gp.py 需要；主链路不需要）
 # gplearn==0.4.3
+
+# 遗留横截面脚本专用（backtest.py / alphagen/trade / alphagen_llm 旧 client；
+# 单标的挖掘与 Web 看板主链路不需要，默认不安装。如需运行这些脚本请手动装：）
+# dataclasses-json==0.6.7
+# pandera==0.36.0
+# tokentrim==0.1.13
