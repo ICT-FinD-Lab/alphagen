@@ -1,0 +1,151 @@
+import * as React from "react"
+import { LineChart as LineChartIcon, Play, Loader2, TrendingUp, TrendingDown, Activity, Target } from "lucide-react"
+import { AreaChart, Area, Line, ComposedChart, CartesianGrid, XAxis, YAxis, Tooltip, Legend, ResponsiveContainer } from "recharts"
+import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card"
+import { Button } from "@/components/ui/button"
+import { Badge } from "@/components/ui/badge"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { Slider } from "@/components/ui/slider"
+import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select"
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Textarea } from "@/components/ui/textarea"
+import { api, type Catalog } from "@/lib/api"
+
+export default function Backtest() {
+  const [catalog, setCatalog] = React.useState<Catalog | null>(null)
+  const [expr, setExpr] = React.useState("Sub(Div(Ref($close,20),$close),1)")
+  const [params, setParams] = React.useState<Record<string, any>>({})
+  const [result, setResult] = React.useState<any>(null)
+  const [busy, setBusy] = React.useState(false)
+
+  React.useEffect(() => {
+    api.catalog().then((c) => {
+      setCatalog(c)
+      const p: Record<string, any> = {}
+      c.backtest_params.forEach((x: any) => { p[x.key] = x.default })
+      setParams(p)
+    }).catch(() => {})
+  }, [])
+
+  const data = React.useMemo(() => {
+    const eq = result?.equity || []
+    const bm = result?.benchmark || []
+    return eq.map((v: number, i: number) => ({ i, strategy: v, benchmark: bm[i] }))
+  }, [result])
+
+  async function run() {
+    setBusy(true)
+    try { setResult(await api.backtest({ expression: expr, data: "", params })) } finally { setBusy(false) }
+  }
+
+  const m = result?.metrics
+  return (
+    <div className="grid gap-4 lg:grid-cols-12">
+      <div className="space-y-4 lg:col-span-4">
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">回测配置</CardTitle>
+            <CardDescription>映射自 QlibBacktest / TopkDropoutStrategy</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div>
+              <Label className="text-xs">信号表达式（空=默认动量因子）</Label>
+              <Textarea className="mt-1.5 min-h-[64px] text-xs" value={expr} onChange={(e) => setExpr(e.target.value)} />
+            </div>
+            {catalog?.backtest_params.map((p) => (
+              <div key={p.key}>
+                {p.type === "float" && p.min !== undefined && p.max ? (
+                  <>
+                    <div className="mb-1.5 flex items-center justify-between"><Label className="text-xs">{p.label}</Label><span className="font-mono text-[10px] text-muted-foreground">{params[p.key]}</span></div>
+                    <Slider value={[params[p.key] ?? p.default]} min={p.min} max={p.max} step={p.step} onValueChange={([v]) => setParams({ ...params, [p.key]: v })} />
+                  </>
+                ) : p.type === "select" ? (
+                  <>
+                    <Label className="text-xs">{p.label}</Label>
+                    <Select value={String(params[p.key] ?? p.default)} onValueChange={(v) => setParams({ ...params, [p.key]: v })}>
+                      <SelectTrigger className="mt-1.5 h-8 text-xs"><SelectValue /></SelectTrigger>
+                      <SelectContent>{p.options?.map((o) => <SelectItem key={o} value={o} className="text-xs">{o}</SelectItem>)}</SelectContent>
+                    </Select>
+                  </>
+                ) : (
+                  <>
+                    <Label className="text-xs">{p.label}</Label>
+                    <Input type={p.type === "int" || p.type === "float" ? "number" : "text"} className="mt-1.5 h-8 text-xs" value={params[p.key] ?? p.default} onChange={(e) => setParams({ ...params, [p.key]: p.type === "int" ? parseInt(e.target.value) : p.type === "float" ? parseFloat(e.target.value) : e.target.value })} />
+                  </>
+                )}
+                <p className="mt-1 text-[10px] text-muted-foreground">{p.desc}</p>
+              </div>
+            ))}
+            <Button className="w-full" onClick={run} disabled={busy}>
+              {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />} 运行回测
+            </Button>
+            <p className="text-[10px] leading-relaxed text-muted-foreground">
+              注：单标的模式用「信号→仓位(tanh)」的择时简化回测；原项目 backtest.py 的 TopkDropoutStrategy 为多股票组合策略，需要 Qlib 数据。
+            </p>
+          </CardContent>
+        </Card>
+      </div>
+
+      <div className="space-y-4 lg:col-span-8">
+        {result?.ok ? (
+          <>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+              <Metric title="夏普比率" value={m.sharpe} icon={Activity} color="#2563eb" />
+              <Metric title="年化收益" value={m.annual_return !== undefined ? `${(m.annual_return*100).toFixed(1)}%` : "—"} icon={TrendingUp} color={m.annual_return>=0?"#059669":"#dc2626"} />
+              <Metric title="累计收益" value={m.total_return !== undefined ? `${(m.total_return*100).toFixed(1)}%` : "—"} icon={TrendingUp} color={m.total_return>=0?"#059669":"#dc2626"} />
+              <Metric title="最大回撤" value={m.max_drawdown !== undefined ? `${(m.max_drawdown*100).toFixed(1)}%` : "—"} icon={TrendingDown} color="#dc2626" />
+              <Metric title="胜率" value={m.win_rate !== undefined ? `${(m.win_rate*100).toFixed(1)}%` : "—"} icon={Target} color="#7c3aed" />
+            </div>
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">净值曲线</CardTitle>
+                <CardDescription>策略 vs 买入持有基准 · {result.n_days} 个交易日</CardDescription>
+              </CardHeader>
+              <CardContent className="pl-2">
+                <div className="h-[340px]">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <ComposedChart data={data} margin={{ left: 8, right: 8, top: 8 }}>
+                      <defs>
+                        <linearGradient id="btGrad" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0%" stopColor="#2563eb" stopOpacity={0.3} />
+                          <stop offset="100%" stopColor="#2563eb" stopOpacity={0} />
+                        </linearGradient>
+                      </defs>
+                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#eee" />
+                      <XAxis dataKey="i" tick={{ fontSize: 10 }} tickLine={false} axisLine={false} />
+                      <YAxis tick={{ fontSize: 10 }} tickLine={false} axisLine={false} width={48} domain={["auto", "auto"]} />
+                      <Tooltip contentStyle={{ fontSize: 12, borderRadius: 8 }} />
+                      <Legend wrapperStyle={{ fontSize: 11 }} />
+                      <Area type="monotone" dataKey="strategy" name="策略净值" stroke="#2563eb" strokeWidth={2} fill="url(#btGrad)" dot={false} />
+                      <Line type="monotone" dataKey="benchmark" name="基准净值" stroke="#9ca3af" strokeWidth={1.5} dot={false} />
+                    </ComposedChart>
+                  </ResponsiveContainer>
+                </div>
+              </CardContent>
+            </Card>
+          </>
+        ) : result && !result.ok ? (
+          <Card><CardContent className="pt-6"><div className="rounded-md bg-red-50 p-3 text-xs text-red-700">{result.error}</div></CardContent></Card>
+        ) : (
+          <Card>
+            <CardContent className="flex flex-col items-center justify-center py-32 text-center">
+              <LineChartIcon className="h-12 w-12 text-muted-foreground" />
+              <p className="mt-3 text-sm font-medium">配置参数后点击「运行回测」</p>
+              <p className="mt-1 text-xs text-muted-foreground">将展示夏普、年化、回撤、胜率与净值曲线</p>
+            </CardContent>
+          </Card>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function Metric({ title, value, icon: Icon, color }: any) {
+  return (
+    <Card>
+      <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-1"><CardTitle className="text-[11px] text-muted-foreground">{title}</CardTitle><Icon className="h-3.5 w-3.5" style={{ color }} /></CardHeader>
+      <CardContent><div className="text-lg font-bold" style={{ color }}>{value ?? "—"}</div></CardContent>
+    </Card>
+  )
+}

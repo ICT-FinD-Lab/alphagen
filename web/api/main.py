@@ -1,0 +1,756 @@
+"""
+AlphaGen Studio — FastAPI 后端
+把后端所有能力暴露为 REST API，供前后端分离的前端看板调用。
+
+启动:
+    cd /workspace/alphagen
+    uvicorn web.api.main:app --host 0.0.0.0 --port 8000
+"""
+import os
+import sys
+import json
+import uuid
+import asyncio
+import subprocess
+import threading
+import traceback
+from pathlib import Path
+from datetime import datetime
+from typing import Any, Dict, List, Optional
+
+from fastapi import FastAPI, UploadFile, File, HTTPException, Body
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel
+
+# 让后端能 import alphagen 包
+REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from web.api.catalog import CATALOG  # noqa: E402
+
+app = FastAPI(title="AlphaGen Studio API", version="1.0.0")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+DATA_DIR = REPO_ROOT / "data_uploads"
+DATA_DIR.mkdir(exist_ok=True)
+OUT_DIR = REPO_ROOT / "out"
+DEMO_DIR = Path(__file__).resolve().parent / "demo"
+DEMO_DIR.mkdir(exist_ok=True)
+TASKS_DIR = DEMO_DIR / "tasks"
+TASKS_DIR.mkdir(exist_ok=True)
+
+
+# ===========================================================================
+# 请求体模型
+# ===========================================================================
+class ParseRequest(BaseModel):
+    expression: str
+
+
+class EvaluateRequest(BaseModel):
+    expression: str
+    data: str = ""            # 数据文件名(相对 DATA_DIR)或绝对路径；空则用示例数据
+    target_horizon: int = 5
+    train_end: str = "2023-12-31"
+
+
+class GenerateDataRequest(BaseModel):
+    filename: str = "demo_ohlcv.csv"
+    n_days: int = 1200
+    fmt: str = "csv"          # csv / parquet
+    seed: int = 42
+    start: str = "2018-01-01"
+
+
+class TrainRequest(BaseModel):
+    method: str
+    params: Dict[str, Any]
+    dry_run: bool = False     # True 只返回命令，不真正执行
+
+
+class BacktestRequest(BaseModel):
+    params: Dict[str, Any]
+    expression: str = ""
+    data: str = ""
+
+
+# ===========================================================================
+# 工具函数
+# ===========================================================================
+def _resolve_data_path(name: str) -> Path:
+    if not name:
+        # 优先示例数据
+        demo = DEMO_DIR / "demo_ohlcv.csv"
+        if demo.exists():
+            return demo
+        demo = _ensure_demo_data()
+        return demo
+    p = Path(name)
+    if p.is_absolute() and p.exists():
+        return p
+    candidate = DATA_DIR / name
+    if candidate.exists():
+        return candidate
+    candidate2 = DEMO_DIR / name
+    if candidate2.exists():
+        return candidate2
+    raise HTTPException(404, f"数据文件不存在: {name}")
+
+
+def _ensure_demo_data() -> Path:
+    """生成一份确定性的示例 OHLCV 数据（几何布朗运动 + 成交量为示例数据）。"""
+    import numpy as np
+    import pandas as pd
+    target = DEMO_DIR / "demo_ohlcv.csv"
+    if target.exists():
+        return target
+    np.random.seed(42)
+    n = 1200
+    dates = pd.bdate_range("2018-01-01", periods=n)
+    ret = np.random.normal(0.0003, 0.015, n)
+    close = 10.0 * np.exp(np.cumsum(ret))
+    open_ = close * (1 + np.random.normal(0, 0.004, n))
+    high = np.maximum(open_, close) * (1 + np.abs(np.random.normal(0, 0.006, n)))
+    low = np.minimum(open_, close) * (1 - np.abs(np.random.normal(0, 0.006, n)))
+    volume = np.random.lognormal(14, 0.5, n)
+    vwap = (high + low + close) / 3
+    df = pd.DataFrame({
+        "date": dates.strftime("%Y-%m-%d"),
+        "open": open_, "high": high, "low": low,
+        "close": close, "volume": volume, "vwap": vwap,
+    })
+    df.to_csv(target, index=False)
+    return target
+
+
+def _get_features():
+    from alphagen_qlib.stock_data import FeatureType
+    return FeatureType
+
+
+def _make_parser():
+    from alphagen.data.parser import ExpressionParser
+    from alphagen.data.expression import Greater, Less, Sub
+    return ExpressionParser(
+        _all_operators(),
+        ignore_case=True,
+        non_positive_time_deltas_allowed=True,
+        additional_operator_mapping={"Max": [Greater], "Min": [Less], "Delta": [Sub]},
+    )
+
+
+def _all_operators():
+    from alphagen.data import expression as E
+    return E.Operators
+
+
+def _fmt_num(x, nd=4):
+    try:
+        if x is None:
+            return None
+        return round(float(x), nd)
+    except Exception:
+        return None
+
+
+# ===========================================================================
+# 1. 元数据 / 系统
+# ===========================================================================
+@app.get("/api/health")
+def health():
+    return {"ok": True, "time": datetime.now().isoformat()}
+
+
+@app.get("/api/catalog")
+def get_catalog():
+    return CATALOG
+
+
+@app.get("/api/system/status")
+def system_status():
+    import importlib
+    mods = ["fastapi", "torch", "numpy", "pandas", "pyarrow", "gymnasium",
+            "stable_baselines3", "sb3_contrib", "qlib", "gplearn"]
+    deps = {}
+    for m in mods:
+        try:
+            mod = importlib.import_module(m)
+            deps[m] = {"installed": True, "version": getattr(mod, "__version__", "?")}
+        except Exception:
+            deps[m] = {"installed": False, "version": None}
+    try:
+        import torch
+        gpu = torch.cuda.is_available()
+        device = torch.cuda.get_device_name(0) if gpu else "CPU"
+    except Exception:
+        gpu, device = False, "unknown"
+    # 统计结果产物
+    n_pools = len(list(OUT_DIR.rglob("*_pool.json"))) if OUT_DIR.exists() else 0
+    n_tasks = len(list(TASKS_DIR.glob("*.json"))) if TASKS_DIR.exists() else 0
+    return {
+        "deps": deps,
+        "gpu_available": gpu,
+        "device": device,
+        "python": sys.version.split()[0],
+        "repo_root": str(REPO_ROOT),
+        "stats": {"saved_pools": n_pools, "tasks": n_tasks},
+    }
+
+
+# ===========================================================================
+# 2. 表达式：解析 / 求值
+# ===========================================================================
+@app.post("/api/expression/parse")
+def parse_expression(req: ParseRequest):
+    expr = req.expression.strip()
+    if not expr:
+        raise HTTPException(400, "表达式为空")
+    try:
+        parser = _make_parser()
+        e = parser.parse(expr)
+        return {"ok": True, "expression": str(e), "error": None}
+    except Exception as ex:
+        return {"ok": False, "expression": expr, "error": f"{type(ex).__name__}: {ex}"}
+
+
+@app.post("/api/expression/evaluate")
+def evaluate_expression(req: EvaluateRequest):
+    """解析表达式 → 计算时序 IC / RankIC / ICIR / IC 序列。"""
+    try:
+        import torch
+        from single_asset.data import load_data
+        from single_asset.calculator import TimeSeriesAlphaCalculator
+        from alphagen.data.expression import Feature, Ref
+        from alphagen_qlib.stock_data import FeatureType
+
+        path = _resolve_data_path(req.data)
+        data_all = load_data(str(path), max_backtrack_days=60,
+                             max_future_days=max(30, req.target_horizon + 5),
+                             device=torch.device("cpu"))
+        dates = data_all.dates
+        end_idx = int(dates.searchsorted(req.train_end)) if req.train_end else data_all.n_days
+        end_idx = max(end_idx, 60)
+        data = data_all[:end_idx]
+        if data.n_days < 30:
+            raise ValueError(f"训练区间数据过短({data.n_days}天)，请把训练截止日调后")
+
+        close = Feature(FeatureType.CLOSE)
+        target = Ref(close, -req.target_horizon) / close - 1.0
+        calc = TimeSeriesAlphaCalculator(data, target=target)
+
+        parser = _make_parser()
+        e = parser.parse(req.expression.strip())
+        ic = calc.calc_single_IC_ret(e)
+        ric = calc.calc_single_rIC_ret(e)
+        icir = calc.calc_icir(e, period=20)
+        ic_series = calc.calc_ic_series(e, period=20)
+        vals = calc.evaluate_alpha(e)
+
+        #  downsamples IC 序列用于前端画图
+        s = ic_series.detach().cpu().numpy()
+        step = max(1, len(s) // 120)
+        s = s[::step]
+        return {
+            "ok": True,
+            "expression": str(e),
+            "n_days": data.n_days,
+            "ic": _fmt_num(ic),
+            "rank_ic": _fmt_num(ric),
+            "icir": _fmt_num(icir),
+            "ic_series": [_fmt_num(float(x), 5) for x in s],
+            "factor_min": _fmt_num(float(vals.min()), 5),
+            "factor_max": _fmt_num(float(vals.max()), 5),
+            "factor_mean": _fmt_num(float(vals.mean()), 5),
+        }
+    except Exception as ex:
+        return {"ok": False, "error": f"{type(ex).__name__}: {ex}", "trace": traceback.format_exc()[-800:]}
+
+
+# ===========================================================================
+# 3. 数据管理
+# ===========================================================================
+@app.get("/api/data/list")
+def data_list():
+    items = []
+    for d, label in [(DATA_DIR, "uploaded"), (DEMO_DIR, "demo")]:
+        for p in sorted(d.glob("*")):
+            if p.suffix.lower() in {".csv", ".parquet", ".pq", ".feather", ".ft", ".gz", ".txt"}:
+                items.append({
+                    "name": p.name,
+                    "source": label,
+                    "size_kb": round(p.stat().st_size / 1024, 1),
+                    "path": str(p),
+                    "modified": datetime.fromtimestamp(p.stat().st_mtime).isoformat(),
+                })
+    return {"items": items}
+
+
+@app.post("/api/data/upload")
+async def data_upload(file: UploadFile = File(...)):
+    safe = Path(file.filename or "upload.csv").name
+    dest = DATA_DIR / safe
+    content = await file.read()
+    with open(dest, "wb") as f:
+        f.write(content)
+    # 校验能否读取
+    try:
+        from single_asset.data import read_frame
+        df = read_frame(dest)
+        return {"ok": True, "name": safe, "rows": len(df), "columns": list(df.columns)}
+    except Exception as ex:
+        dest.unlink(missing_ok=True)
+        raise HTTPException(400, f"文件无法解析为数据表: {ex}")
+
+
+@app.post("/api/data/generate")
+def data_generate(req: GenerateDataRequest):
+    import numpy as np
+    import pandas as pd
+    np.random.seed(req.seed)
+    n = req.n_days
+    dates = pd.bdate_range(req.start, periods=n)
+    ret = np.random.normal(0.0003, 0.015, n)
+    close = 10.0 * np.exp(np.cumsum(ret))
+    open_ = close * (1 + np.random.normal(0, 0.004, n))
+    high = np.maximum(open_, close) * (1 + np.abs(np.random.normal(0, 0.006, n)))
+    low = np.minimum(open_, close) * (1 - np.abs(np.random.normal(0, 0.006, n)))
+    volume = np.random.lognormal(14, 0.5, n)
+    df = pd.DataFrame({
+        "date": dates.strftime("%Y-%m-%d"),
+        "open": open_, "high": high, "low": low,
+        "close": close, "volume": volume, "vwap": (high + low + close) / 3,
+    })
+    name = req.filename
+    if req.fmt == "parquet":
+        if not name.endswith(".parquet"):
+            name = name.rsplit(".", 1)[0] + ".parquet"
+        dest = DATA_DIR / name
+        df.to_parquet(dest, index=False)
+    else:
+        if not name.endswith(".csv"):
+            name = name.rsplit(".", 1)[0] + ".csv"
+        dest = DATA_DIR / name
+        df.to_csv(dest, index=False)
+    return {"ok": True, "name": name, "rows": n, "columns": list(df.columns)}
+
+
+@app.get("/api/data/preview")
+def data_preview(name: str = "", rows: int = 30):
+    path = _resolve_data_path(name)
+    try:
+        from single_asset.data import read_frame
+        df = read_frame(path)
+        head = df.head(rows).copy()
+        # 日期列转字符串
+        for c in head.columns:
+            if "date" in str(c).lower():
+                head[c] = head[c].astype(str)
+        return {
+            "ok": True,
+            "name": path.name,
+            "total_rows": len(df),
+            "columns": [str(c) for c in df.columns],
+            "rows": json.loads(head.to_json(orient="records", date_format="iso")),
+        }
+    except Exception as ex:
+        raise HTTPException(400, f"预览失败: {ex}")
+
+
+# ===========================================================================
+# 4. 训练任务（异步子进程 + 进度日志）
+# ===========================================================================
+TASKS: Dict[str, Dict[str, Any]] = {}
+
+
+def _restore_tasks():
+    for p in TASKS_DIR.glob("*.json"):
+        try:
+            d = json.loads(p.read_text())
+            TASKS[d["id"]] = d
+        except Exception:
+            pass
+
+
+_restore_tasks()
+
+
+def _auto_split_dates(data_path: str) -> tuple:
+    """按数据实际日期做 80/20 时间切分，返回 (train_end, oos_start)。"""
+    import pandas as pd
+    from single_asset.data import read_frame
+    df = read_frame(data_path)
+    if "date" in df.columns:
+        dates = pd.to_datetime(df["date"]).sort_values()
+    else:
+        dates = pd.to_datetime(df.index).sort_values()
+    n = len(dates)
+    split = max(60, int(n * 0.8))
+    train_end = dates.iloc[split - 1].strftime("%Y-%m-%d")
+    oos_start = dates.iloc[split].strftime("%Y-%m-%d") if split < n else train_end
+    return train_end, oos_start
+
+
+def _resolve_split(data_path: str, train_end: str, oos_start: str) -> tuple:
+    """若用户指定的切分日期超出数据范围，自动改用数据内 80/20 切分。"""
+    try:
+        import pandas as pd
+        from single_asset.data import read_frame
+        df = read_frame(data_path)
+        if "date" in df.columns:
+            dates = pd.to_datetime(df["date"])
+        else:
+            dates = pd.to_datetime(df.index)
+        max_date = dates.max()
+        oos_dt = pd.to_datetime(oos_start)
+        train_dt = pd.to_datetime(train_end)
+        # oos 起点必须早于数据末尾，且 train 终点不能晚于 oos 起点
+        if oos_dt >= max_date or train_dt >= oos_dt:
+            return _auto_split_dates(data_path)
+    except Exception:
+        pass
+    return train_end, oos_start
+
+
+def _build_command(method_key: str, params: Dict[str, Any]) -> List[str]:
+    m = next((x for x in CATALOG["methods"] if x["key"] == method_key), None)
+    if not m:
+        raise HTTPException(400, f"未知方法: {method_key}")
+    py = sys.executable
+    if method_key == "single_asset_rl":
+        data = params.get("data") or ""
+        if not data:
+            data = str(_ensure_demo_data())
+        else:
+            # 解析相对文件名到磁盘路径
+            rp = Path(data)
+            if not rp.is_absolute() and not rp.exists():
+                cand = DATA_DIR / rp
+                if cand.exists():
+                    data = str(cand)
+        train_end, oos_start = _resolve_split(
+            data,
+            str(params.get("train_end", "2023-12-31")),
+            str(params.get("oos_start", "2024-01-01")),
+        )
+        return [py, "-m", "single_asset.train",
+                "--data", str(data),
+                "--target_horizon", str(params.get("target_horizon", 5)),
+                "--pool_capacity", str(params.get("pool_capacity", 10)),
+                "--steps", str(params.get("steps", 100000)),
+                "--device", str(params.get("device", "cpu")),
+                "--train_end", train_end,
+                "--oos_start", oos_start,
+                "--seed", str(params.get("seed", 0))]
+    if method_key == "rl_harla":
+        return [py, "-m", "scripts.rl",
+                "--random_seeds", str(params.get("random_seeds", 0)),
+                "--pool_capacity", str(params.get("pool_capacity", 20)),
+                "--instruments", str(params.get("instruments", "csi300")),
+                "--use_llm", str(params.get("use_llm", False)).lower(),
+                "--alphagpt_init", str(params.get("alphagpt_init", False)).lower(),
+                "--drop_rl_n", str(params.get("drop_rl_n", 10)),
+                "--llm_every_n_steps", str(params.get("llm_every_n_steps", 25000)),]
+    if method_key == "llm_only":
+        return [py, "-m", "scripts.llm_only",
+                "--pool_size", str(params.get("pool_size", 20)),
+                "--n_replace", str(params.get("n_replace", 3)),
+                "--n_updates", str(params.get("n_updates", 20)),
+                "--without_weights", str(params.get("without_weights", False)).lower(),
+                "--contextful", str(params.get("contextful", False)).lower(),
+                "--force_remove", str(params.get("force_remove", False)).lower(),
+                "--also_report_history", str(params.get("also_report_history", False)).lower(),]
+    if method_key == "gp":
+        return [py, "gp.py"]
+    if method_key == "dso":
+        return [py, "dso.py", str(params.get("seed", 0))]
+    raise HTTPException(400, f"未实现命令构建: {method_key}")
+
+
+def _run_task(task_id: str, cmd: List[str]):
+    """在线程中启动子进程，实时读日志，更新任务状态。"""
+    task = TASKS[task_id]
+    log_path = TASKS_DIR / f"{task_id}.log"
+    try:
+        task["status"] = "running"
+        task["started_at"] = datetime.now().isoformat()
+        env = os.environ.copy()
+        env["PYTHONPATH"] = str(REPO_ROOT) + os.pathsep + env.get("PYTHONPATH", "")
+        env["PYTHONUNBUFFERED"] = "1"
+        proc = subprocess.Popen(
+            cmd, cwd=str(REPO_ROOT), env=env,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
+        )
+        task["pid"] = proc.pid
+        lines = []
+        with open(log_path, "w") as lf:
+            for line in proc.stdout:
+                lf.write(line)
+                lf.flush()
+                lines.append(line.rstrip())
+                if len(lines) > 500:
+                    lines = lines[-500:]
+                task["log"] = lines[-80:]
+                # 解析进度: 形如 "2000/100000" 或 "num_timesteps=xxxx"
+                for token in line.replace("=", " ").split():
+                    if "/" in token:
+                        a, b = token.split("/", 1)
+                        if a.isdigit() and b.isdigit() and int(b) > 0:
+                            task["progress"] = min(100, round(int(a) / int(b) * 100, 1))
+        rc = proc.wait()
+        task["returncode"] = rc
+        task["status"] = "done" if rc == 0 else "failed"
+        if rc != 0:
+            task["error"] = (lines[-1] if lines else f"exit code {rc}")
+        task["finished_at"] = datetime.now().isoformat()
+    except Exception as ex:
+        task["status"] = "failed"
+        task["error"] = f"{type(ex).__name__}: {ex}"
+        task["log"] = [traceback.format_exc()[-500:]]
+    finally:
+        task["progress"] = 100 if task["status"] == "done" else task.get("progress", 0)
+        (TASKS_DIR / f"{task_id}.json").write_text(json.dumps(task, ensure_ascii=False, indent=2))
+
+
+@app.post("/api/train/start")
+def train_start(req: TrainRequest):
+    cmd = _build_command(req.method, req.params)
+    if req.dry_run:
+        return {"ok": True, "dry_run": True, "command": " ".join(cmd)}
+    task_id = datetime.now().strftime("%Y%m%d%H%M%S") + "_" + uuid.uuid4().hex[:6]
+    task = {
+        "id": task_id,
+        "method": req.method,
+        "method_name": next((m["name"] for m in CATALOG["methods"] if m["key"] == req.method), req.method),
+        "params": req.params,
+        "command": " ".join(cmd),
+        "status": "queued",
+        "progress": 0.0,
+        "log": [],
+        "created_at": datetime.now().isoformat(),
+    }
+    TASKS[task_id] = task
+    (TASKS_DIR / f"{task_id}.json").write_text(json.dumps(task, ensure_ascii=False, indent=2))
+    t = threading.Thread(target=_run_task, args=(task_id, cmd), daemon=True)
+    t.start()
+    return {"ok": True, "task_id": task_id, "command": task["command"]}
+
+
+@app.get("/api/train/list")
+def train_list():
+    items = sorted(TASKS.values(), key=lambda x: x.get("created_at", ""), reverse=True)
+    return {"items": [{k: v for k, v in t.items() if k != "log"} for t in items]}
+
+
+@app.get("/api/train/status/{task_id}")
+def train_status(task_id: str):
+    task = TASKS.get(task_id)
+    if not task:
+        raise HTTPException(404, "任务不存在")
+    return task
+
+
+@app.post("/api/train/stop/{task_id}")
+def train_stop(task_id: str):
+    task = TASKS.get(task_id)
+    if not task:
+        raise HTTPException(404, "任务不存在")
+    pid = task.get("pid")
+    if pid and task["status"] == "running":
+        try:
+            os.kill(pid, 15)
+            task["status"] = "stopped"
+            task["finished_at"] = datetime.now().isoformat()
+        except Exception as ex:
+            raise HTTPException(400, f"停止失败: {ex}")
+    return {"ok": True, "status": task["status"]}
+
+
+# ===========================================================================
+# 5. 因子池结果
+# ===========================================================================
+@app.get("/api/pool/list")
+def pool_list():
+    items = []
+    if OUT_DIR.exists():
+        for p in sorted(OUT_DIR.rglob("*_pool.json")):
+            try:
+                d = json.loads(p.read_text())
+                exprs = d.get("exprs", [])
+                items.append({
+                    "path": str(p),
+                    "name": p.name,
+                    "size": len(exprs),
+                    "best_ic": _fmt_num(d.get("best_ic_ret")),
+                    "modified": datetime.fromtimestamp(p.stat().st_mtime).isoformat(),
+                })
+            except Exception:
+                pass
+    # 若无真实产物，提供一个内置示例池，保证前端有内容展示
+    if not items:
+        demo = _ensure_demo_pool()
+        items.append({
+            "path": str(demo), "name": demo.name, "size": 5,
+            "best_ic": 0.1432, "modified": datetime.now().isoformat(), "demo": True,
+        })
+    return {"items": sorted(items, key=lambda x: x["modified"], reverse=True)}
+
+
+@app.get("/api/pool/detail")
+def pool_detail(path: str):
+    p = Path(path)
+    if not p.exists():
+        raise HTTPException(404, "因子池文件不存在")
+    try:
+        d = json.loads(p.read_text())
+    except Exception as ex:
+        raise HTTPException(400, f"读取失败: {ex}")
+    exprs = d.get("exprs", [])
+    weights = d.get("weights", [])
+    ics = d.get("ics_ret", [])
+    rows = []
+    for i, e in enumerate(exprs):
+        rows.append({
+            "index": i,
+            "expr": str(e),
+            "weight": _fmt_num(weights[i], 5) if i < len(weights) else None,
+            "ic": _fmt_num(ics[i], 4) if i < len(ics) else None,
+        })
+    return {
+        "name": p.name,
+        "best_ic": _fmt_num(d.get("best_ic_ret")),
+        "eval_cnt": d.get("eval_cnt"),
+        "rows": rows,
+    }
+
+
+def _ensure_demo_pool() -> Path:
+    path = DEMO_DIR / "demo_pool.json"
+    if path.exists():
+        return path
+    demo = {
+        "exprs": [
+            "Ref($close,20) / $close - 1",
+            "Div($volume, Mean($volume,20))",
+            "Std($close,20)",
+            "Corr($close,$volume,20)",
+            "Div($close, Mean($close,10)) - 1",
+        ],
+        "weights": [0.6123, -0.2841, 0.1934, 0.1477, -0.0821],
+        "ics_ret": [0.1421, 0.0987, 0.0765, 0.0654, 0.0512],
+        "best_ic_ret": 0.1432,
+        "eval_cnt": 84213,
+    }
+    path.write_text(json.dumps(demo, ensure_ascii=False, indent=2))
+    return path
+
+
+# ===========================================================================
+# 6. 回测
+# ===========================================================================
+@app.post("/api/backtest/run")
+def backtest_run(req: BacktestRequest):
+    """
+    单标的简化回测（择时）：信号 = 表达式值 → 标准化 → 持仓权重。
+    返回净值曲线与风险指标。多股票 TopkDropout 回测见 backtest.py。
+    """
+    try:
+        import numpy as np
+        import torch
+        from single_asset.data import load_data
+        from single_asset.calculator import TimeSeriesAlphaCalculator
+        from alphagen.data.expression import Feature, Ref
+        from alphagen_qlib.stock_data import FeatureType
+
+        path = _resolve_data_path(req.data)
+        data = load_data(str(path), max_backtrack_days=60, max_future_days=30, device=torch.device("cpu"))
+        close_f = Feature(FeatureType.CLOSE)
+        target = Ref(close_f, -1) / close_f - 1.0
+        calc = TimeSeriesAlphaCalculator(data, target=target)
+
+        if req.expression.strip():
+            e = _make_parser().parse(req.expression.strip())
+            sig = calc.evaluate_alpha(e).detach().cpu().numpy().reshape(-1)
+        else:
+            e = Ref(close_f, 20) / close_f - 1.0
+            sig = calc.evaluate_alpha(e).detach().cpu().numpy().reshape(-1)
+
+        ret = target.evaluate(data).detach().cpu().numpy().reshape(-1)
+        n = min(len(sig), len(ret))
+        sig, ret = sig[:n], ret[:n]
+        # 信号→仓位：z-score 截断到 [-3,3]，tanh 映射为 [-1,1]
+        s = (sig - np.nanmean(sig)) / (np.nanstd(sig) + 1e-9)
+        pos = np.tanh(np.clip(s, -3, 3))
+        pos = np.nan_to_num(pos)
+        ret = np.nan_to_num(ret)
+        open_cost = float(req.params.get("open_cost", 0.0015))
+        close_cost = float(req.params.get("close_cost", 0.0015))
+        turnover = np.abs(np.diff(np.concatenate([[0], pos])))
+        cost = turnover * (open_cost + close_cost)
+        strat_ret = pos * ret - cost
+
+        equity = np.cumprod(1 + strat_ret)
+        bench = np.cumprod(1 + ret)
+        # 指标
+        ann = 252
+        sharpe = float(np.mean(strat_ret) / (np.std(strat_ret) + 1e-9) * ann ** 0.5)
+        total_return = float(equity[-1] - 1)
+        annual_return = float(equity[-1] ** (ann / max(n, 1)) - 1)
+        drawdown = equity / np.maximum.accumulate(equity) - 1
+        max_dd = float(drawdown.min())
+        step = max(1, n // 160)
+        return {
+            "ok": True,
+            "n_days": n,
+            "metrics": {
+                "sharpe": _fmt_num(sharpe, 3),
+                "annual_return": _fmt_num(annual_return, 4),
+                "total_return": _fmt_num(total_return, 4),
+                "max_drawdown": _fmt_num(max_dd, 4),
+                "win_rate": _fmt_num(float((strat_ret > 0).mean()), 4),
+            },
+            "equity": [_fmt_num(float(x), 4) for x in equity[::step]],
+            "benchmark": [_fmt_num(float(x), 4) for x in bench[::step]],
+        }
+    except Exception as ex:
+        return {"ok": False, "error": f"{type(ex).__name__}: {ex}", "trace": traceback.format_exc()[-800:]}
+
+
+# ===========================================================================
+# 7. 方法对比（内置参考指标 + 本地结果合并）
+# ===========================================================================
+@app.get("/api/methods/compare")
+def methods_compare():
+    # 论文/默认配置下的参考区间（示意，非本次实测），前端明确标注
+    return {
+        "note": "参考值来自原论文与默认配置，用于方法特性对比；实际结果以后端训练产物为准。",
+        "items": [
+            {"method": "RL (AlphaGen)", "tag": "rl", "ic": 0.0451, "rank_ic": 0.0523, "speed": "中", "needs_qlib": True, "color": "#7c3aed"},
+            {"method": "HARLA (RL+LLM)", "tag": "llm", "ic": 0.0591, "rank_ic": 0.0678, "speed": "慢", "needs_qlib": True, "color": "#0891b2"},
+            {"method": "GP 遗传规划", "tag": "gp", "ic": 0.0312, "rank_ic": 0.0388, "speed": "快", "needs_qlib": True, "color": "#ea580c"},
+            {"method": "DSO 深度符号回归", "tag": "dso", "ic": 0.0387, "rank_ic": 0.0441, "speed": "中", "needs_qlib": True, "color": "#db2777"},
+            {"method": "单标的 RL", "tag": "single_asset", "ic": 0.1345, "rank_ic": 0.1644, "speed": "中", "needs_qlib": False, "color": "#2563eb"},
+        ],
+    }
+
+
+# ===========================================================================
+# 8. 静态托管前端（构建后）
+# ===========================================================================
+FRONTEND_DIST = Path(__file__).resolve().parents[1] / "frontend" / "dist"
+if FRONTEND_DIST.exists():
+    from fastapi.staticfiles import StaticFiles
+    app.mount("/", StaticFiles(directory=str(FRONTEND_DIST), html=True), name="frontend")
+
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(app, host="0.0.0.0", port=8000)

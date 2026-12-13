@@ -1,0 +1,25 @@
+{
+  "exprs": [
+    "Ref($close,20) / $close - 1",
+    "Div($volume, Mean($volume,20))",
+    "Std($close,20)",
+    "Corr($close,$volume,20)",
+    "Div($close, Mean($close,10)) - 1"
+  ],
+  "weights": [
+    0.6123,
+    -0.2841,
+    0.1934,
+    0.1477,
+    -0.0821
+  ],
+  "ics_ret": [
+    0.1421,
+    0.0987,
+    0.0765,
+    0.0654,
+    0.0512
+  ],
+  "best_ic_ret": 0.1432,
+  "eval_cnt": 84213
+}

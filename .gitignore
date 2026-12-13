@@ -11,3 +11,11 @@ tb_logs/
 get_baostock_data.ipynb
 get_baostock_data.py
 /utils/
+
+# Web 看板：构建产物、依赖与运行时数据
+web/frontend/node_modules/
+web/frontend/dist/
+web/frontend/.vite/
+web/frontend/tsconfig.tsbuildinfo
+web/api/__pycache__/
+web/api/demo/tasks/

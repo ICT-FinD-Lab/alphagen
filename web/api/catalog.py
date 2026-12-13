@@ -1,0 +1,220 @@
+"""
+后端能力目录（catalog）。
+把 AlphaGen 后端所有「可调选项 / 功能」集中描述成结构化数据，
+前端据此动态渲染控件，保证前端覆盖后端的每一个选项。
+
+数据来源：
+  - alphagen/config.py                (OPERATORS / DELTA_TIMES / CONSTANTS / MAX_*)
+  - alphagen/data/expression.py       (算子元数、类别)
+  - alphagen_qlib/stock_data.py       (FeatureType)
+  - scripts/rl.py                     (RL / HARLA 参数)
+  - scripts/llm_only.py               (LLM-only 参数)
+  - gp.py / dso.py                    (GP / DSO 参数)
+  - backtest.py                       (回测参数)
+  - single_asset/train.py             (单标的参数)
+"""
+from typing import Any, Dict, List
+
+# ---------------------------------------------------------------------------
+# 1. 算子全集（含元数 / 类别 / 中文说明）。Operators = config.OPERATORS 默认启用
+# ---------------------------------------------------------------------------
+# 类别: unary 一元 / binary 二元 / rolling 滚动(带时间窗) / pair_rolling 双序列滚动
+OPERATORS: List[Dict[str, Any]] = [
+    # ---- 一元 ----
+    {"name": "Abs", "arity": 1, "kind": "unary", "desc": "绝对值", "enabled": True},
+    {"name": "Sign", "arity": 1, "kind": "unary", "desc": "符号函数", "enabled": False},
+    {"name": "Log", "arity": 1, "kind": "unary", "desc": "自然对数", "enabled": True},
+    {"name": "CSRank", "arity": 1, "kind": "unary", "desc": "横截面排名", "enabled": False},
+    # ---- 二元 ----
+    {"name": "Add", "arity": 2, "kind": "binary", "desc": "相加", "enabled": True},
+    {"name": "Sub", "arity": 2, "kind": "binary", "desc": "相减", "enabled": True},
+    {"name": "Mul", "arity": 2, "kind": "binary", "desc": "相乘", "enabled": True},
+    {"name": "Div", "arity": 2, "kind": "binary", "desc": "相除", "enabled": True},
+    {"name": "Pow", "arity": 2, "kind": "binary", "desc": "幂运算", "enabled": False},
+    {"name": "Greater", "arity": 2, "kind": "binary", "desc": "取两者较大 (Max)", "enabled": True},
+    {"name": "Less", "arity": 2, "kind": "binary", "desc": "取两者较小 (Min)", "enabled": True},
+    # ---- 滚动(带时间窗) ----
+    {"name": "Ref", "arity": 1, "kind": "rolling", "desc": "引用 N 日前的值", "enabled": True},
+    {"name": "Mean", "arity": 1, "kind": "rolling", "desc": "N 日均值", "enabled": True},
+    {"name": "Sum", "arity": 1, "kind": "rolling", "desc": "N 日求和", "enabled": True},
+    {"name": "Std", "arity": 1, "kind": "rolling", "desc": "N 日标准差", "enabled": True},
+    {"name": "Var", "arity": 1, "kind": "rolling", "desc": "N 日方差", "enabled": True},
+    {"name": "Skew", "arity": 1, "kind": "rolling", "desc": "N 日偏度", "enabled": False},
+    {"name": "Kurt", "arity": 1, "kind": "rolling", "desc": "N 日峰度", "enabled": False},
+    {"name": "Max", "arity": 1, "kind": "rolling", "desc": "N 日最大值", "enabled": True},
+    {"name": "Min", "arity": 1, "kind": "rolling", "desc": "N 日最小值", "enabled": True},
+    {"name": "Med", "arity": 1, "kind": "rolling", "desc": "N 日中位数", "enabled": True},
+    {"name": "Mad", "arity": 1, "kind": "rolling", "desc": "N 日平均绝对偏差", "enabled": True},
+    {"name": "Rank", "arity": 1, "kind": "rolling", "desc": "N 日时序排名", "enabled": False},
+    {"name": "Delta", "arity": 1, "kind": "rolling", "desc": "N 日变化量", "enabled": True},
+    {"name": "WMA", "arity": 1, "kind": "rolling", "desc": "加权移动平均", "enabled": True},
+    {"name": "EMA", "arity": 1, "kind": "rolling", "desc": "指数移动平均", "enabled": True},
+    # ---- 双序列滚动 ----
+    {"name": "Cov", "arity": 2, "kind": "pair_rolling", "desc": "N 日协方差", "enabled": True},
+    {"name": "Corr", "arity": 2, "kind": "pair_rolling", "desc": "N 日相关系数", "enabled": True},
+]
+
+FEATURES: List[Dict[str, Any]] = [
+    {"name": "$open", "key": "open", "desc": "开盘价"},
+    {"name": "$close", "key": "close", "desc": "收盘价"},
+    {"name": "$high", "key": "high", "desc": "最高价"},
+    {"name": "$low", "key": "low", "desc": "最低价"},
+    {"name": "$volume", "key": "volume", "desc": "成交量"},
+    {"name": "$vwap", "key": "vwap", "desc": "成交量加权均价"},
+]
+
+DELTA_TIMES = [1, 5, 10, 20, 40]
+CONSTANTS = [-30.0, -10.0, -5.0, -2.0, -1.0, -0.5, -0.01, 0.01, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0]
+
+GLOBAL_CONFIG = {
+    "MAX_EXPR_LENGTH": {"value": 15, "desc": "表达式最大长度", "min": 5, "max": 40, "step": 1},
+    "MAX_EPISODE_LENGTH": {"value": 256, "desc": "单局最大动作数", "min": 64, "max": 512, "step": 32},
+    "DELTA_TIMES": {"value": DELTA_TIMES, "desc": "可选时间窗集合"},
+    "CONSTANTS": {"value": CONSTANTS, "desc": "可选常数集合"},
+    "REWARD_PER_STEP": {"value": 0.0, "desc": "每步基础奖励", "min": -1.0, "max": 1.0, "step": 0.01},
+}
+
+POOL_TYPES = [
+    {"key": "MseAlphaPool", "name": "MSE 因子池", "desc": "用组合 IC 的 MSE 作为优化目标（RL 默认）"},
+    {"key": "MeanStdAlphaPool", "name": "均值-标准差因子池", "desc": "用标准化组合收益作为优化目标"},
+]
+
+# ---------------------------------------------------------------------------
+# 2. 训练方法及其全部参数。每个参数:
+#    key,label,type(int/float/bool/str/select),default,description, [options/min/max/step]
+# ---------------------------------------------------------------------------
+METHODS: List[Dict[str, Any]] = [
+    {
+        "key": "single_asset_rl",
+        "name": "单标的 RL (推荐)",
+        "tag": "single_asset",
+        "color": "#2563eb",
+        "desc": "在单个标的(股票/期货/ETF/加密)上做时序因子挖掘，使用 MaskablePPO + 时序IC。无需 Qlib。",
+        "entry": "single_asset.train.run",
+        "params": [
+            {"key": "data", "label": "数据文件", "type": "datafile", "default": "", "required": True, "desc": "CSV/Parquet/Feather，含 date/open/high/low/close/volume"},
+            {"key": "target_horizon", "label": "预测周期(根K线)", "type": "int", "default": 5, "min": 1, "max": 60, "step": 1, "desc": "未来 N 根K线收益；日线5≈1周"},
+            {"key": "pool_capacity", "label": "因子池容量", "type": "int", "default": 10, "min": 2, "max": 100, "step": 1, "desc": "最多保留多少条因子"},
+            {"key": "steps", "label": "训练步数", "type": "int", "default": 100000, "min": 1000, "max": 1000000, "step": 1000, "desc": "PPO 总迭代步数"},
+            {"key": "device", "label": "计算设备", "type": "select", "default": "cpu", "options": ["cpu", "cuda", "cuda:0"], "desc": "ytorch 设备"},
+            {"key": "train_end", "label": "训练截止日", "type": "str", "default": "2023-12-31", "desc": "按时间切分训练集"},
+            {"key": "oos_start", "label": "样本外起始日", "type": "str", "default": "2024-01-01", "desc": "训练/样本外严格时间隔离"},
+            {"key": "seed", "label": "随机种子", "type": "int", "default": 0, "min": 0, "max": 99999, "step": 1, "desc": "固定随机性便于复现"},
+        ],
+    },
+    {
+        "key": "rl_harla",
+        "name": "横截面 RL / HARLA",
+        "tag": "rl",
+        "color": "#7c3aed",
+        "desc": "原论文主实验：在股票池上做横截面选股，可选结合 LLM 交互式迭代(HARLA)。需要 Qlib 数据。",
+        "entry": "scripts.rl.main",
+        "params": [
+            {"key": "random_seeds", "label": "随机种子", "type": "int", "default": 0, "min": 0, "max": 99999, "step": 1, "desc": "随机种子"},
+            {"key": "pool_capacity", "label": "因子池容量", "type": "int", "default": 20, "min": 10, "max": 100, "step": 10, "desc": "池容量(10/20/50/100)"},
+            {"key": "instruments", "label": "股票池", "type": "select", "default": "csi300", "options": ["csi300", "csi500", "csi1000"], "desc": "中证指数成分股"},
+            {"key": "steps", "label": "训练步数(空=自动)", "type": "int", "default": 0, "min": 0, "max": 1000000, "step": 10000, "desc": "0 表示按池容量自动选择"},
+            {"key": "alphagpt_init", "label": "LLM初始化因子池", "type": "bool", "default": False, "desc": "用 AlphaGPT 预生成因子做初始池"},
+            {"key": "use_llm", "label": "启用LLM(HARLA)", "type": "bool", "default": False, "desc": "训练中周期性调用大模型改因子"},
+            {"key": "drop_rl_n", "label": "LLM前淘汰数", "type": "int", "default": 10, "min": 1, "max": 50, "step": 1, "desc": "调用LLM前丢弃最差的N条因子"},
+            {"key": "llm_every_n_steps", "label": "LLM调用间隔(步)", "type": "int", "default": 25000, "min": 1000, "max": 200000, "step": 1000, "desc": "每N步调用一次LLM"},
+        ],
+    },
+    {
+        "key": "llm_only",
+        "name": "纯 LLM 迭代",
+        "tag": "llm",
+        "color": "#0891b2",
+        "desc": "完全靠大语言模型交互式生成/改写因子，无需 RL。需要 Qlib 数据 + 大模型 API。",
+        "entry": "scripts.llm_only.run_experiment",
+        "params": [
+            {"key": "pool_size", "label": "因子池大小", "type": "int", "default": 20, "min": 5, "max": 100, "step": 1, "desc": "最大池容量"},
+            {"key": "n_replace", "label": "每轮替换数", "type": "int", "default": 3, "min": 1, "max": 20, "step": 1, "desc": "每次迭代替换N条因子"},
+            {"key": "n_updates", "label": "迭代轮数", "type": "int", "default": 20, "min": 1, "max": 200, "step": 1, "desc": "运行N轮交互"},
+            {"key": "without_weights", "label": "不报告权重", "type": "bool", "default": False, "desc": "不把因子权重告诉LLM"},
+            {"key": "contextful", "label": "保留上下文", "type": "bool", "default": False, "desc": "对话保留历史上下文"},
+            {"key": "force_remove", "label": "强制淘汰", "type": "bool", "default": False, "desc": "强制移除最旧因子"},
+            {"key": "also_report_history", "label": "报告更新历史", "type": "bool", "default": False, "desc": "把因子池更新历史也告诉LLM"},
+        ],
+    },
+    {
+        "key": "gp",
+        "name": "遗传规划 GP",
+        "tag": "gp",
+        "color": "#ea580c",
+        "desc": "基线方法：用 gplearn 做符号回归式的因子搜索。需要 Qlib 数据。",
+        "entry": "gp",
+        "params": [
+            {"key": "population_size", "label": "种群规模", "type": "int", "default": 1000, "min": 100, "max": 5000, "step": 100, "desc": "每代个体数"},
+            {"key": "generations", "label": "迭代代数", "type": "int", "default": 40, "min": 5, "max": 200, "step": 5, "desc": "进化代数"},
+            {"key": "init_depth_min", "label": "初始深度下限", "type": "int", "default": 2, "min": 1, "max": 10, "step": 1, "desc": "表达式树初始深度"},
+            {"key": "init_depth_max", "label": "初始深度上限", "type": "int", "default": 6, "min": 2, "max": 15, "step": 1, "desc": "表达式树初始深度"},
+            {"key": "p_crossover", "label": "交叉概率", "type": "float", "default": 0.3, "min": 0, "max": 1, "step": 0.05, "desc": "交叉算子概率"},
+            {"key": "p_subtree_mutation", "label": "子树变异概率", "type": "float", "default": 0.1, "min": 0, "max": 1, "step": 0.05, "desc": "子树变异概率"},
+            {"key": "capacity", "label": "因子池容量", "type": "int", "default": 20, "min": 2, "max": 100, "step": 1, "desc": "最终因子池大小"},
+            {"key": "seed", "label": "随机种子", "type": "int", "default": 2, "min": 0, "max": 99999, "step": 1, "desc": "随机种子"},
+        ],
+    },
+    {
+        "key": "dso",
+        "name": "深度符号回归 DSO",
+        "tag": "dso",
+        "color": "#db2777",
+        "desc": "基线方法：用 DSO 深度强化学习做符号优化。需要 Qlib 数据。",
+        "entry": "dso",
+        "params": [
+            {"key": "seed", "label": "随机种子", "type": "int", "default": 0, "min": 0, "max": 99999, "step": 1, "desc": "随机种子(sys.argv[1])"},
+            {"key": "n_samples", "label": "训练样本数", "type": "int", "default": 20000, "min": 1000, "max": 200000, "step": 1000, "desc": "DSO 采样数"},
+            {"key": "batch_size", "label": "批大小", "type": "int", "default": 128, "min": 16, "max": 1024, "step": 16, "desc": "训练批大小"},
+            {"key": "epsilon", "label": "探索率", "type": "float", "default": 0.05, "min": 0, "max": 1, "step": 0.01, "desc": "epsilon 贪婪探索"},
+            {"key": "length_min", "label": "表达式最小长度", "type": "int", "default": 2, "min": 1, "max": 10, "step": 1, "desc": "先验长度下限"},
+            {"key": "length_max", "label": "表达式最大长度", "type": "int", "default": 20, "min": 5, "max": 50, "step": 1, "desc": "先验长度上限"},
+            {"key": "capacity", "label": "因子池容量", "type": "int", "default": 10, "min": 2, "max": 100, "step": 1, "desc": "最终因子池大小"},
+        ],
+    },
+]
+
+# ---------------------------------------------------------------------------
+# 3. 回测参数（QlibBacktest）
+# ---------------------------------------------------------------------------
+BACKTEST_PARAMS = [
+    {"key": "benchmark", "label": "基准指数", "type": "str", "default": "SH000300", "desc": "业绩比较基准"},
+    {"key": "top_k", "label": "持仓数 TopK", "type": "int", "default": 50, "min": 1, "max": 500, "step": 1, "desc": "每日持有股票数"},
+    {"key": "n_drop", "label": "每日换出数", "type": "int", "default": 5, "min": 1, "max": 100, "step": 1, "desc": "TopkDropout 换手控制"},
+    {"key": "deal", "label": "成交价", "type": "select", "default": "close", "options": ["close", "open", "vwap"], "desc": "成交价格类型"},
+    {"key": "open_cost", "label": "买入费率", "type": "float", "default": 0.0015, "min": 0, "max": 0.05, "step": 0.0001, "desc": "开仓成本"},
+    {"key": "close_cost", "label": "卖出费率", "type": "float", "default": 0.0015, "min": 0, "max": 0.05, "step": 0.0001, "desc": "平仓成本"},
+    {"key": "min_cost", "label": "最低佣金", "type": "float", "default": 5.0, "min": 0, "max": 100, "step": 1, "desc": "单笔最低手续费"},
+]
+
+# ---------------------------------------------------------------------------
+# 4. 表达式示例（可一键载入工作台）
+# ---------------------------------------------------------------------------
+EXPRESSION_PRESETS = [
+    {"name": "动量 (20日收益)", "expr": "Sub(Div(Ref($close,20),$close),1)"},
+    {"name": "反转 (5日)", "expr": "Sub(Div(Ref($close,5),$close),1)"},
+    {"name": "成交量突变", "expr": "Div($volume,Mean($volume,20))"},
+    {"name": "波动率", "expr": "Std($close,20)"},
+    {"name": "价量相关性", "expr": "Corr($close,$volume,20)"},
+    {"name": "均线偏离", "expr": "Sub(Div($close,Mean($close,10)),1)"},
+    {"name": "EMA 动量", "expr": "Sub(Div(EMA($close,10),EMA($close,30)),1)"},
+    {"name": "振幅", "expr": "Div(Sub($high,$low),$close)"},
+]
+
+CATALOG = {
+    "operators": OPERATORS,
+    "features": FEATURES,
+    "delta_times": DELTA_TIMES,
+    "constants": CONSTANTS,
+    "global_config": GLOBAL_CONFIG,
+    "pool_types": POOL_TYPES,
+    "methods": METHODS,
+    "backtest_params": BACKTEST_PARAMS,
+    "expression_presets": EXPRESSION_PRESETS,
+    "project": {
+        "name": "AlphaGen Studio",
+        "repo": "https://github.com/HIT-FinD-Lab/AlphaGen",
+        "fork": "https://github.com/huyonghao/alphagen",
+        "paper": "KDD 2023 / HARLA 2026",
+    },
+}
