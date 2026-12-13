@@ -3,7 +3,7 @@ import { NavLink, useLocation } from "react-router-dom"
 import {
   LayoutDashboard, FlaskConical, Braces, Layers3, Database,
   LineChart, GitCompareArrows, Settings2, ChevronLeft, PanelLeft,
-  Search, Bell, Github, CircleHelp, Activity, Zap,
+  Search, Bell, ExternalLink, CircleHelp, Activity, Zap,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
@@ -142,7 +142,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <p className="truncate text-[10px] text-sidebar-foreground/60">fork · master</p>
             </div>
             <a href="https://github.com/huyonghao/alphagen" target="_blank" rel="noreferrer">
-              <Github className="h-4 w-4 text-sidebar-foreground/60 hover:text-sidebar-foreground" />
+              <ExternalLink className="h-4 w-4 text-sidebar-foreground/60 hover:text-sidebar-foreground" />
             </a>
           </div>
         ) : (

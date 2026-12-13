@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>AlphaGen 全依赖升级报告</title>
+<style>
+  :root{--blue:#2563eb;--emerald:#059669;--amber:#d97706;--red:#dc2626}
+  body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;color:#1f2937;line-height:1.7;margin:0;background:#f8fafc}
+  .wrap{max-width:1120px;margin:0 auto;padding:40px 28px 80px}
+  h1{font-size:28px;margin:0 0 6px} h2{font-size:19px;margin:36px 0 12px;padding-bottom:8px;border-bottom:2px solid #e5e7eb}
+  .sub{color:#6b7280;font-size:13px;margin-bottom:20px}
+  .lead{font-size:15px;background:#eff6ff;border-left:4px solid var(--blue);padding:14px 18px;border-radius:0 8px 8px 0;margin:18px 0}
+  .warn{font-size:14px;background:#fef3c7;border-left:4px solid var(--amber);padding:12px 16px;border-radius:0 8px 8px 0;margin:16px 0}
+  .stat{display:flex;gap:14px;flex-wrap:wrap;margin:18px 0}
+  .stat div{flex:1;min-width:130px;background:#fff;border:1px solid #e5e7eb;border-radius:10px;padding:14px 16px}
+  .stat b{font-size:26px;display:block;color:var(--blue)} .stat span{font-size:12px;color:#6b7280}
+  table{width:100%;border-collapse:collapse;font-size:13px;background:#fff;border-radius:10px;overflow:hidden;box-shadow:0 1px 2px rgba(0,0,0,.04)}
+  th,td{text-align:left;padding:9px 11px;border-bottom:1px solid #eef2f7;vertical-align:top}
+  th{background:#f1f5f9;font-weight:600;color:#334155} tr:last-child td{border-bottom:none}
+  code{background:#f1f5f9;padding:1px 6px;border-radius:5px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;color:#be123c}
+  .tag{display:inline-block;padding:2px 9px;border-radius:999px;font-size:11.5px;font-weight:600;color:#fff}
+  .t-blue{background:var(--blue)}.t-green{background:var(--emerald)}.t-amber{background:var(--amber)}.t-red{background:var(--red)}
+  .ok{color:var(--emerald);font-weight:600}.muted{color:#6b7280;font-size:12.5px}
+  .card{background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:18px 20px;margin:14px 0}
+  ul{padding-left:22px;margin:8px 0}li{margin:5px 0}
+  .footer{margin-top:40px;color:#9ca3af;font-size:12px;text-align:center}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <h1>AlphaGen 项目全依赖升级报告</h1>
+  <div class="sub">升级时间 2026-12-14 · 目标：Python 与前端依赖全部更新至最新可用稳定版，并通过完整兼容性验证</div>
+
+  <div class="lead">
+    <b>一句话结论：</b>把 <code>requirements.txt</code>、<code>dso/setup.py</code>、前端 <code>package.json</code> 的全部依赖更新到最新稳定版（截至 2026-12-13 查询），并完成破坏性大版本的迁移：前端跨越 <b>React 19 / Vite 8 / Tailwind 4 / TypeScript 7 / Recharts 3 / react-router 7</b>，Python 侧 <b>numpy 2.4 / pandas 3.1 / openai 3.68 / fastapi 0.168</b>。所有改动<b>编译通过、构建通过、端到端验证通过、截图确认视觉无回归</b>。
+  </div>
+
+  <div class="stat">
+    <div><b>18</b><span>Python 依赖更新</span></div>
+    <div><b>28</b><span>前端依赖更新</span></div>
+    <div><b>2</b><span>大版本破坏性迁移</span></div>
+    <div><b>100%</b><span>验证通过</span></div>
+  </div>
+
+  <div class="warn">
+    <b>关于「最新」的约束说明：</b>运行环境为 <b>Python 3.11</b>。numpy 的绝对最新版 <b>2.5.5 要求 Python ≥ 3.12</b>，无法在 3.11 安装，因此锁定为 Python 3.11 下可安装的最新版 <b>2.4.6</b>。其余依赖均为 PyPI / npm 上的绝对最新版。<code>requirements.txt</code> 已通过 <code>pip install --dry-run</code> 验证可无冲突解析。
+  </div>
+
+  <h2>一、Python 依赖升级对照</h2>
+  <table>
+    <tr><th>依赖</th><th>升级前</th><th>升级后</th><th>备注</th></tr>
+    <tr><td>numpy</td><td>1.20.1</td><td><b>2.4.6</b></td><td>py3.11 可用最新；2.5.5 需 3.12</td></tr>
+    <tr><td>pandas</td><td>1.2.4</td><td><b>3.1.2</b></td><td>绝对最新</td></tr>
+    <tr><td>matplotlib</td><td>3.3.4</td><td><b>3.11.2</b></td><td>绝对最新</td></tr>
+    <tr><td>torch</td><td>2.0.1</td><td><b>2.15.0</b></td><td>绝对最新</td></tr>
+    <tr><td>stable-baselines3</td><td>2.0.0</td><td><b>2.9.2</b></td><td>绝对最新</td></tr>
+    <tr><td>sb3_contrib</td><td>2.0.0</td><td><b>2.9.2</b></td><td>绝对最新</td></tr>
+    <tr><td>openai</td><td>1.2.3</td><td><b>3.68.0</b></td><td>大版本；OpenAI/BadRequestError 接口兼容</td></tr>
+    <tr><td>gym / gymnasium</td><td>gym 0.26.2</td><td><b>gymnasium 1.4.0</b> + gym 0.26.2</td><td>核心已迁移 gymnasium；gym 仅 dso 遗留保留</td></tr>
+    <tr><td>shimmy</td><td>1.1.0</td><td><b>2.1.0</b></td><td>绝对最新</td></tr>
+    <tr><td>qlib</td><td>0.0.2.dev20</td><td><b>0.0.2.dev20</b></td><td>最新版即此 dev 版</td></tr>
+    <tr><td>baostock</td><td>0.8.8</td><td><b>0.9.4</b></td><td>绝对最新</td></tr>
+    <tr><td>fire</td><td>无约束</td><td><b>0.7.1</b></td><td>锁定最新版</td></tr>
+    <tr><td>num2words</td><td>无约束</td><td><b>0.5.14</b></td><td>锁定最新版</td></tr>
+    <tr><td>fastapi / uvicorn</td><td>未声明</td><td><b>0.168.0 / 0.56.0</b></td><td>新增 Web 看板运行依赖</td></tr>
+    <tr><td>pydantic / python-multipart</td><td>未声明</td><td><b>2.14.4 / 0.0.34</b></td><td>新增 Web 依赖</td></tr>
+    <tr><td>pyarrow</td><td>未声明</td><td><b>26.0.1</b></td><td>新增 Parquet 读取依赖</td></tr>
+  </table>
+
+  <h2>二、前端依赖升级对照（大版本迁移）</h2>
+  <table>
+    <tr><th>依赖</th><th>升级前</th><th>升级后</th><th>破坏性处理</th></tr>
+    <tr><td>react / react-dom</td><td>18.3.1</td><td><b>19.3.1</b></td><td>createRoot 已兼容，无需改代码</td></tr>
+    <tr><td>react-router-dom</td><td>6.26.2</td><td><b>7.18.7</b></td><td>API 兼容</td></tr>
+    <tr><td>recharts</td><td>2.12.7</td><td><b>3.11.3</b></td><td>图表渲染验证通过</td></tr>
+    <tr><td>lucide-react</td><td>0.441.0</td><td><b>1.91.0</b></td><td><span class="tag t-amber">已修复</span> 移除的 <code>Github</code> 图标改为 <code>ExternalLink</code></td></tr>
+    <tr><td>tailwindcss</td><td>3.4.13</td><td><b>4.3.5</b></td><td><span class="tag t-amber">已迁移</span> CSS-first 配置 + <code>@tailwindcss/vite</code> 插件</td></tr>
+    <tr><td>typescript</td><td>5.5.4</td><td><b>7.0.2</b></td><td><span class="tag t-amber">已修复</span> 移除废弃的 <code>baseUrl</code>，CSS 模块声明</td></tr>
+    <tr><td>vite</td><td>5.4.8</td><td><b>8.4.2</b></td><td><span class="tag t-amber">已修复</span> <code>__dirname</code>→<code>import.meta.dirname</code></td></tr>
+    <tr><td>tailwind-merge</td><td>2.5.2</td><td><b>3.7.3</b></td><td>兼容</td></tr>
+    <tr><td>@radix-ui/*（9 项）</td><td>1.x / 2.x</td><td><b>最新 1.x / 2.x</b></td><td>API 兼容</td></tr>
+    <tr><td>@vitejs/plugin-react</td><td>4.3.1</td><td><b>6.3.1</b></td><td>兼容</td></tr>
+    <tr><td>postcss / autoprefixer</td><td>8.4 / 10.4</td><td><b>8.5 / 10.7</b></td><td>Tailwind 4 走 vite 插件，postcss 配置已移除</td></tr>
+  </table>
+
+  <h2>三、破坏性变更的具体修复</h2>
+  <div class="card">
+    <b>1. Tailwind 3 → 4（改动最大）</b>
+    <ul>
+      <li>删除 <code>tailwind.config.js</code> 与 <code>postcss.config.js</code>，改用 <code>@tailwindcss/vite</code> 插件（<code>vite.config.ts</code> 注册）。</li>
+      <li><code>index.css</code> 三个 <code>@tailwind</code> 指令改为 <code>@import "tailwindcss"</code>。</li>
+      <li>通过 <code>@theme inline</code> 把原有 shadcn CSS 变量映射为 Tailwind 颜色 token（<code>bg-background</code>/<code>text-foreground</code>/<code>border-border</code> 等类名继续可用）。</li>
+      <li>新增 <code>@custom-variant dark</code> 保留 class 暗色模式。</li>
+    </ul>
+    <b>2. TypeScript 7</b>
+    <ul>
+      <li><code>tsconfig.json</code> 移除已删除的 <code>baseUrl</code>，paths 用 <code>"*": ["./*"]</code> 替代。</li>
+      <li>新增 <code>src/vite-env.d.ts</code> 声明 <code>*.css</code> 模块，修复 CSS side-effect 导入报错。</li>
+    </ul>
+    <b>3. lucide-react 1.x</b>
+    <ul>
+      <li>品牌图标 <code>Github</code> 被移除，<code>AppShell.tsx</code> / <code>Settings.tsx</code> 改用 <code>ExternalLink</code>。</li>
+    </ul>
+    <b>4. Vite 8</b>
+    <ul>
+      <li><code>vite.config.ts</code> 用 <code>import.meta.dirname</code> 替代废弃的 <code>__dirname</code>。</li>
+    </ul>
+  </div>
+
+  <h2>四、验证结果</h2>
+  <table>
+    <tr><th>验证项</th><th>结果</th></tr>
+    <tr><td>requirements 可安装性 <code>pip install --dry-run</code></td><td><span class="ok">通过</span>（exit 0，无版本冲突）</td></tr>
+    <tr><td>实际安装后版本核对（18 项）</td><td><span class="ok">全部为最新目标版本</span></td></tr>
+    <tr><td>Python 全量编译 <code>compileall</code></td><td><span class="ok">通过</span></td></tr>
+    <tr><td>核心模块导入（sb3 / openai3 / gymnasium / numpy2.4）</td><td><span class="ok">通过</span></td></tr>
+    <tr><td>统一引擎真实训练（GP，最新依赖）</td><td><span class="ok">通过</span>（best_ic 0.18，产出因子池）</td></tr>
+    <tr><td>API 端到端（health/catalog/config/evaluate/backtest/dry_run×5）</td><td><span class="ok">全部通过</span></td></tr>
+    <tr><td>前端 TypeScript 7 类型检查</td><td><span class="ok">通过</span></td></tr>
+    <tr><td>前端构建（Vite 8 + Tailwind 4）</td><td><span class="ok">通过</span>（2926 模块）</td></tr>
+    <tr><td>浏览器截图 + 控制台错误检查</td><td><span class="ok">视觉正常，零控制台错误</span></td></tr>
+  </table>
+
+  <div class="warn">
+    <b>非阻塞提示：</b>沙箱全局预装的 <code>basemap</code>/<code>moviepy</code> 对 numpy/matplotlib/pillow 有旧版本上限，升级后出现 pip 依赖冲突警告；这些库与 AlphaGen 无关（地图/视频处理），项目功能不受影响。若需消警可在独立虚拟环境中安装本项目依赖。
+  </div>
+
+  <div class="footer">AlphaGen 依赖全量升级 · 2026-12-14 · 所有依赖更新至最新可用稳定版</div>
+</div>
+</body>
+</html>

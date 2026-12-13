@@ -1,13 +1,24 @@
-baostock==0.8.8
+# AlphaGen 依赖 —— 全部更新至最新可用版（查询日期 2026-12-13）
+# 说明：运行环境为 Python 3.11；numpy 绝对最新版 2.5.5 要求 Python>=3.12，
+#       故此处锁定 Python 3.11 下可安装的最新版 2.4.6。其余包均为绝对最新版。
+# 核心 RL 已迁移到 gymnasium；gym 仅用于 dso 遗留脚本，保留其最终版本。
+baostock==0.9.4
+gymnasium==1.4.0
 gym==0.26.2
-matplotlib==3.3.4
-numpy==1.20.1
-pandas==1.2.4
+matplotlib==3.11.2
+numpy==2.4.6
+pandas==3.1.2
 qlib==0.0.2.dev20
-sb3_contrib==2.0.0
-stable_baselines3==2.0.0
-torch==2.0.1
-shimmy==1.1.0
-fire
-openai==1.2.3
-num2words
+sb3_contrib==2.9.2
+stable_baselines3==2.9.2
+torch==2.15.0
+shimmy==2.1.0
+fire==0.7.1
+openai==3.68.0
+num2words==0.5.14
+# Web 看板（FastAPI）运行依赖
+fastapi==0.168.0
+uvicorn==0.56.0
+pydantic==2.14.4
+python-multipart==0.0.34
+pyarrow==26.0.1

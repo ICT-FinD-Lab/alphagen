@@ -1,5 +1,5 @@
 import * as React from "react"
-import { Settings2, Cpu, Package, RotateCcw, Github, FileText, Check, X, Save, Loader2 } from "lucide-react"
+import { Settings2, Cpu, Package, RotateCcw, ExternalLink, FileText, Check, X, Save, Loader2 } from "lucide-react"
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -197,8 +197,8 @@ export default function Settings() {
             <CardDescription>因子挖掘前后端分离看板</CardDescription>
           </CardHeader>
           <CardContent className="space-y-3 text-sm">
-            <div className="flex items-center gap-2"><Github className="h-4 w-4" /><span>原项目：</span><a className="text-blue-600 underline" href={catalog?.project.repo} target="_blank" rel="noreferrer">HIT-FinD-Lab/AlphaGen</a></div>
-            <div className="flex items-center gap-2"><Github className="h-4 w-4" /><span>本 Fork：</span><a className="text-blue-600 underline" href={catalog?.project.fork} target="_blank" rel="noreferrer">huyonghao/alphagen</a></div>
+            <div className="flex items-center gap-2"><ExternalLink className="h-4 w-4" /><span>原项目：</span><a className="text-blue-600 underline" href={catalog?.project.repo} target="_blank" rel="noreferrer">HIT-FinD-Lab/AlphaGen</a></div>
+            <div className="flex items-center gap-2"><ExternalLink className="h-4 w-4" /><span>本 Fork：</span><a className="text-blue-600 underline" href={catalog?.project.fork} target="_blank" rel="noreferrer">huyonghao/alphagen</a></div>
             <p className="text-muted-foreground">论文：{catalog?.project.paper}</p>
             <Separator />
             <p className="text-xs leading-relaxed text-muted-foreground">
