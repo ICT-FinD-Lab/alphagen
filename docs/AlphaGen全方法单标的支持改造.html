@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>AlphaGen 全方法单标的因子挖掘支持</title>
+<style>
+  :root{--blue:#2563eb;--emerald:#059669;--amber:#d97706;--red:#dc2626}
+  body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;color:#1f2937;line-height:1.7;margin:0;background:#f8fafc}
+  .wrap{max-width:1080px;margin:0 auto;padding:40px 28px 80px}
+  h1{font-size:28px;margin:0 0 6px} h2{font-size:19px;margin:36px 0 12px;padding-bottom:8px;border-bottom:2px solid #e5e7eb}
+  .sub{color:#6b7280;font-size:13px;margin-bottom:20px}
+  .lead{font-size:15px;background:#eff6ff;border-left:4px solid var(--blue);padding:14px 18px;border-radius:0 8px 8px 0;margin:18px 0}
+  .warn{font-size:14px;background:#fef3c7;border-left:4px solid var(--amber);padding:12px 16px;border-radius:0 8px 8px 0;margin:16px 0}
+  .stat{display:flex;gap:14px;flex-wrap:wrap;margin:18px 0}
+  .stat div{flex:1;min-width:130px;background:#fff;border:1px solid #e5e7eb;border-radius:10px;padding:14px 16px}
+  .stat b{font-size:26px;display:block;color:var(--blue)} .stat span{font-size:12px;color:#6b7280}
+  table{width:100%;border-collapse:collapse;font-size:13.5px;background:#fff;border-radius:10px;overflow:hidden;box-shadow:0 1px 2px rgba(0,0,0,.04)}
+  th,td{text-align:left;padding:10px 12px;border-bottom:1px solid #eef2f7;vertical-align:top}
+  th{background:#f1f5f9;font-weight:600;color:#334155} tr:last-child td{border-bottom:none}
+  code{background:#f1f5f9;padding:1px 6px;border-radius:5px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;color:#be123c}
+  .tag{display:inline-block;padding:2px 9px;border-radius:999px;font-size:11.5px;font-weight:600;color:#fff}
+  .t-blue{background:var(--blue)}.t-green{background:var(--emerald)}.t-amber{background:var(--amber)}.t-red{background:var(--red)}
+  .ok{color:var(--emerald);font-weight:600}.muted{color:#6b7280;font-size:12.5px}
+  .flow{background:#18181b;color:#e4e4e7;border-radius:10px;padding:16px 20px;font-family:ui-monospace,monospace;font-size:12.5px;white-space:pre-wrap;line-height:1.7;overflow-x:auto}
+  .card{background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:18px 20px;margin:14px 0}
+  ul{padding-left:22px;margin:8px 0}li{margin:5px 0}
+  .footer{margin-top:40px;color:#9ca3af;font-size:12px;text-align:center}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <h1>AlphaGen 全方法单标的因子挖掘支持</h1>
+  <div class="sub">改造时间 2026-12-13 · 目标：让 5 种挖掘方法全部支持单标的（股票/期货/ETF/加密），统一走 CSV/Parquet + 时序 IC，无需 Qlib</div>
+
+  <div class="lead">
+    <b>一句话结论：</b>此前只有 <b>单标的 RL</b> 真正支持单标的；<b>GP / DSO 调用的是根本不存在的脚本（假暴露）</b>，<b>RL-HARLA / 纯 LLM 强依赖 Qlib 横截面数据</b>。本次构建<b>统一单标的搜索引擎</b>，把 5 种方法全部收敛到同一套「数据容器 + 时序 IC 计算器 + 因子池」基础设施上，各方法只在「如何生成候选表达式」上不同。现在 5 种方法都能在前端选单标的数据、设时序 IC 参数，并<b>经 API 端到端真实跑通</b>。
+  </div>
+
+  <div class="stat">
+    <div><b>5 / 5</b><span>方法支持单标的</span></div>
+    <div><b>2</b><span>新增引擎核心文件</span></div>
+    <div><b>0</b><span>假暴露脚本残留</span></div>
+    <div><b>100%</b><span>方法端到端跑通</span></div>
+  </div>
+
+  <h2>一、改造前的真实状况</h2>
+  <table>
+    <tr><th>方法</th><th>改造前入口</th><th>问题</th></tr>
+    <tr><td>单标的 RL</td><td><code>single_asset.train</code></td><td><span class="ok">唯一真正支持单标的</span></td></tr>
+    <tr><td>RL / HARLA</td><td><code>scripts.rl</code></td><td>强依赖 Qlib（csi300），横截面口径，单标的跑不了</td></tr>
+    <tr><td>纯 LLM</td><td><code>scripts.llm_only</code></td><td>依赖 Qlib + 大模型 API，单标的跑不了</td></tr>
+    <tr><td>遗传规划 GP</td><td><code>gp.py</code></td><td><span class="tag t-red">假暴露</span> 脚本根本不存在</td></tr>
+    <tr><td>深度符号回归 DSO</td><td><code>dso.py</code></td><td><span class="tag t-red">假暴露</span> 脚本根本不存在</td></tr>
+  </table>
+
+  <div class="warn">
+    <b>关键洞察：</b>所有因子挖掘方法的本质完全相同——<b>生成候选表达式 → 用计算器按时序 IC 评价 → 入因子池</b>。RL 只是用 PPO 交互式地构造表达式，GP/DSO/LLM 则可以直接生成表达式树。因此只要共享「数据 + 时序 IC + 因子池」这一层，每种方法换一个候选生成器即可真实支持单标的。
+  </div>
+
+  <h2>二、统一架构</h2>
+  <div class="flow">前端选方法 + 单标的数据 + 时序IC参数
+        │
+        ▼
+  FastAPI /api/train/start → _build_command()  ── 所有方法统一:
+        │                                          数据解析(_resolve_data_path, 兼容 demo/上传)
+        │                                          公共参数(data/target_horizon/pool/steps/seed...)
+        ▼
+  ┌─────────────────────────────────────────────────────────────┐
+  │  统一引擎 single_asset.all_methods --method {rl,harla,llm,gp,dso} │
+  │                                                             │
+  │   SharedContext (engine.py)                                 │
+  │     ├─ load_data (CSV/Parquet/Feather)                      │
+  │     ├─ TimeSeriesAlphaCalculator (train/test, 时序IC)       │
+  │     └─ MseAlphaPool / MeanStdAlphaPool (因子池, 去重/权重)   │
+  │                                                             │
+  │   候选生成器(各方法唯一差异):                                │
+  │     gp   → 种群 + 锦标赛选择 + 交叉 + 变异                    │
+  │     dso  → 优先队列贪心束搜索, epsilon 探索                   │
+  │     llm  → API 提案 / 内置启发式改写                          │
+  │     harla→ 随机策略探索 + 周期改写最差因子                    │
+  └─────────────────────────────────────────────────────────────┘
+        │
+        ▼
+  pool.to_json_dict() → out/single_asset/{method}_pool.json</div>
+
+  <h2>三、各方法的单标的搜索算法</h2>
+  <table>
+    <tr><th>方法</th><th>候选生成策略（本次实现）</th><th>适应度 / 入池</th></tr>
+    <tr><td><span class="tag t-blue">单标的 RL</span></td><td>MaskablePPO 按动作屏蔽交互式构造表达式树（原路径，新增 rank_ic 开关）</td><td rowspan="5">统一 <code>pool.try_new_expr()</code>：时序 IC 入池、相关性去重、L1 权重优化；样本外 IC 由独立计算器评估</td></tr>
+    <tr><td><span class="tag t-blue">RL / HARLA</span></td><td>随机策略探索，每 N 步淘汰最差因子并注入改写候选</td></tr>
+    <tr><td><span class="tag t-blue">纯 LLM</span></td><td>配置 API 走 OpenAI 兼容接口；无 key 用内置启发式提案器（解析现有因子做定向变异），无需外网</td></tr>
+    <tr><td><span class="tag t-blue">GP</span></td><td>种群 + 锦标赛选择 + 交叉 + 变异，单因子 IC 绝对值作适应度</td></tr>
+    <tr><td><span class="tag t-blue">DSO</span></td><td>优先队列贪心束搜索，逐步扩展表达式树，epsilon 概率引入新因子</td></tr>
+  </table>
+
+  <h2>四、新增 / 改动文件</h2>
+  <table>
+    <tr><th>文件</th><th>说明</th></tr>
+    <tr><td><code>single_asset/engine.py</code> <span class="tag t-green">新增</span></td><td>SharedContext（数据/计算器/因子池装配）+ 随机/变异/交叉表达式生成</td></tr>
+    <tr><td><code>single_asset/all_methods.py</code> <span class="tag t-green">新增</span></td><td>统一 CLI，4 种搜索算法 + argparse，输出 RESULT_JSON 与因子池文件</td></tr>
+    <tr><td><code>single_asset/train.py</code></td><td>新增 <code>--rank_ic</code> 开关，时序 IC 口径可切 Pearson / Spearman</td></tr>
+    <tr><td><code>web/api/catalog.py</code></td><td>重构 4 个方法参数：统一加单标的公共参数组 + LLM API 参数（key 标记敏感）</td></tr>
+    <tr><td><code>web/api/main.py</code></td><td><code>_build_command</code> 统一分发到引擎；新增数据路径解析；compare 端点标注全方法单标的</td></tr>
+    <tr><td><code>web/frontend/src/pages/Mining.tsx</code></td><td>方法说明文案更新；API Key 用 password 输入框</td></tr>
+  </table>
+
+  <h2>五、验证结果</h2>
+  <div class="card">
+    <b>1. 引擎层：</b>4 种算法各运行短步数，全部产出因子池与时序 IC（GP/DSO/LLM/HARLA 均输出 RESULT_JSON，returncode=0）。<br/>
+    <b>2. 命令层：</b>5 种方法 <code>_build_command</code> 均生成含 <code>--data</code> 的正确命令；LLM key 只走环境变量注入，不进命令行。<br/>
+    <b>3. 端到端 API：</b>依次通过 <code>/api/train/start</code> 启动 5 种方法短任务，全部 <span class="ok">done / rc=0</span>，日志含真实因子表达式与 IC。<br/>
+    <b>4. 前端：</b>5 个方法 Tab 均带「单标的」字样，均显示「数据文件(单标的)」参数与数据下拉；参数数 22/14/17/17/15 与 catalog 一致；TS 编译与构建通过。
+  </div>
+
+  <div class="flow">GP       oos_ic=0.174  best_ic=0.174  pool=5   evals=46    ✓
+DSO      oos_ic=0.142  best_ic=0.254  pool=10  evals=60    ✓
+LLM      oos_ic=0.100  best_ic=0.100  pool=6   evals=6     ✓ (内置启发式)
+HARLA    oos_ic=0.294  best_ic=0.294  pool=10  evals=58    ✓
+单标的RL 短步训练完成                                        ✓</div>
+
+  <div class="footer">AlphaGen Studio · 全方法单标的因子挖掘支持 · 2026-12-13</div>
+</div>
+</body>
+</html>

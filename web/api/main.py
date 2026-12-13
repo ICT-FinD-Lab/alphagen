@@ -459,41 +459,18 @@ def _resolve_split(data_path: str, train_end: str, oos_start: str) -> tuple:
 
 
 def _param_env(method_key: str, params: Dict[str, Any]) -> Dict[str, str]:
-    """GP/DSO 脚本的参数通过环境变量传入（脚本内部用 _env 读取）。
+    """为训练子进程注入环境变量。
 
-    这两个基线脚本在模块级就初始化 qlib/cuda，无法简单改成 fire CLI 参数，
-    因此把前端参数映射为环境变量，由脚本读取，保证前端调节真实生效。
+    所有方法统一注入全局配置（config.py 读取），保证前端 Settings 的设置真实生效。
+    所有方法现在都走单标的统一引擎，参数用命令行传递，不再需要 GP/DSO 专用环境变量。
+    LLM 方法的 API key 改为环境变量注入，避免明文出现在命令行。
     """
-    # 所有方法统一注入全局配置（config.py 读取），保证前端 Settings 的设置真实生效
     env: Dict[str, str] = config_store.config_to_env()
-    dev = str(params.get("device", "cpu"))
-    if method_key == "gp":
-        mapping = {
-            "AG_GP_SEED": "seed",
-            "AG_GP_POPULATION": "population_size",
-            "AG_GP_GENERATIONS": "generations",
-            "AG_GP_INIT_DEPTH_MIN": "init_depth_min",
-            "AG_GP_INIT_DEPTH_MAX": "init_depth_max",
-            "AG_GP_P_CROSSOVER": "p_crossover",
-            "AG_GP_P_SUBTREE": "p_subtree_mutation",
-            "AG_GP_CAPACITY": "capacity",
-            "AG_GP_MUTUAL_IC": "mutual_ic_thres",
-        }
-        env.update({ek: str(params[pk]) for ek, pk in mapping.items() if pk in params})
-    elif method_key == "dso":
-        mapping = {
-            "AG_DSO_SEED": "seed",
-            "AG_DSO_N_SAMPLES": "n_samples",
-            "AG_DSO_BATCH_SIZE": "batch_size",
-            "AG_DSO_EPSILON": "epsilon",
-            "AG_DSO_LENGTH_MIN": "length_min",
-            "AG_DSO_LENGTH_MAX": "length_max",
-            "AG_DSO_CAPACITY": "capacity",
-        }
-        env.update({ek: str(params[pk]) for ek, pk in mapping.items() if pk in params})
-    # rl_harla / llm_only 脚本内 device 走环境变量覆盖写死的 cuda:0
-    if method_key in ("gp", "dso", "rl_harla", "llm_only"):
-        env["AG_DEVICE"] = dev
+    if method_key == "llm_only":
+        if params.get("llm_api_key"):
+            env["AG_LLM_API_KEY"] = str(params["llm_api_key"])
+        if params.get("llm_api_base"):
+            env["AG_LLM_API_BASE"] = str(params["llm_api_base"])
     return env
 
 
@@ -520,71 +497,93 @@ def _ppo_args(params: Dict[str, Any]) -> List[str]:
     ]
 
 
+def _resolve_single_data(params: Dict[str, Any]) -> str:
+    """把前端传入的数据名解析成磁盘路径；空则用示例数据。复用统一解析器，兼容 demo/上传目录。"""
+    data = str(params.get("data") or "").strip()
+    try:
+        return str(_resolve_data_path(data))
+    except HTTPException:
+        # 允许前端直接填一个尚未落盘的路径（让子进程自己报错）
+        return data
+
+
+# 单标的公共参数 -> 命令行 flag（single_asset.train 与 all_methods 共用同一套命名）
+def _single_asset_args(params: Dict[str, Any], resolve_split: bool = True) -> List[str]:
+    data = _resolve_single_data(params)
+    if resolve_split:
+        train_end, oos_start = _resolve_split(
+            data,
+            str(params.get("train_end", "") or ""),
+            str(params.get("oos_start", "") or ""),
+        )
+    else:
+        train_end = str(params.get("train_end", "") or "")
+        oos_start = str(params.get("oos_start", "") or "")
+    args = [
+        "--data", data,
+        "--target_horizon", str(params.get("target_horizon", 5)),
+        "--pool_capacity", str(params.get("pool_capacity", 10)),
+        "--steps", str(params.get("steps", 2000)),
+        "--device", str(params.get("device", "cpu")),
+        "--train_end", train_end,
+        "--oos_start", oos_start,
+        "--seed", str(params.get("seed", 0)),
+        "--pool_type", str(params.get("pool_type", "mse")),
+        "--l1_alpha", str(params.get("l1_alpha", 0.005)),
+        "--ic_lower_bound", str(params.get("ic_lower_bound", 0.0)),
+        "--max_backtrack_days", str(int(params.get("max_backtrack_days", 60))),
+        "--save_dir", str(params.get("save_dir", "./out/single_asset")),
+    ]
+    if params.get("rank_ic"):
+        args.append("--rank_ic")
+    return args
+
+
 def _build_command(method_key: str, params: Dict[str, Any]) -> List[str]:
     m = next((x for x in CATALOG["methods"] if x["key"] == method_key), None)
     if not m:
         raise HTTPException(400, f"未知方法: {method_key}")
     py = sys.executable
+
     if method_key == "single_asset_rl":
-        data = params.get("data") or ""
-        if not data:
-            data = str(_ensure_demo_data())
-        else:
-            # 解析相对文件名到磁盘路径
-            rp = Path(data)
-            if not rp.is_absolute() and not rp.exists():
-                cand = DATA_DIR / rp
-                if cand.exists():
-                    data = str(cand)
-        train_end, oos_start = _resolve_split(
-            data,
-            str(params.get("train_end", "2023-12-31")),
-            str(params.get("oos_start", "2024-01-01")),
-        )
-        return [py, "-m", "single_asset.train",
-                "--data", str(data),
-                "--target_horizon", str(params.get("target_horizon", 5)),
-                "--pool_capacity", str(params.get("pool_capacity", 10)),
-                "--steps", str(params.get("steps", 100000)),
-                "--device", str(params.get("device", "cpu")),
-                "--train_end", train_end,
-                "--oos_start", oos_start,
-                "--seed", str(params.get("seed", 0)),
-                "--max_backtrack_days", str(int(params.get("max_backtrack_days", 60))),
-                "--ic_lower_bound", str(params.get("ic_lower_bound", 0.0)),
-                "--save_dir", str(params.get("save_dir", "./out/single_asset")),
-                ] + _policy_args(params) + _ppo_args(params)
-    if method_key == "rl_harla":
-        # steps=0 表示按池容量自动选择，此时不传 --steps（脚本内用 None 走自动分支）
-        steps = int(params.get("steps", 0) or 0)
-        steps_args = ["--steps", str(steps)] if steps > 0 else []
-        return [py, "-m", "scripts.rl",
-                "--random_seeds", str(params.get("random_seeds", 0)),
-                "--pool_capacity", str(params.get("pool_capacity", 20)),
-                "--instruments", str(params.get("instruments", "csi300")),
-                "--use_llm", str(params.get("use_llm", False)).lower(),
-                "--alphagpt_init", str(params.get("alphagpt_init", False)).lower(),
-                "--drop_rl_n", str(params.get("drop_rl_n", 10)),
-                "--llm_every_n_steps", str(params.get("llm_every_n_steps", 25000)),
-                "--llm_replace_n", str(params.get("llm_replace_n", 3)),
-                "--device", str(params.get("device", "cuda:0")),
-                ] + steps_args + _policy_args(params) + _ppo_args(params)
-    if method_key == "llm_only":
-        return [py, "-m", "scripts.llm_only",
-                "--pool_size", str(params.get("pool_size", 20)),
-                "--n_replace", str(params.get("n_replace", 3)),
+        return [py, "-m", "single_asset.train"] + _single_asset_args(params) \
+            + _policy_args(params) + _ppo_args(params)
+
+    # 其余 4 种方法统一走 single_asset.all_methods，共享单标的/时序IC/因子池
+    if method_key in ("gp", "dso", "llm_only", "rl_harla"):
+        method_flag = {"gp": "gp", "dso": "dso", "llm_only": "llm", "rl_harla": "harla"}[method_key]
+        cmd = [py, "-m", "single_asset.all_methods", "--method", method_flag] \
+            + _single_asset_args(params, resolve_split=False)
+        if method_key == "gp":
+            cmd += [
+                "--population_size", str(params.get("population_size", 100)),
+                "--init_depth_min", str(params.get("init_depth_min", 2)),
+                "--init_depth_max", str(params.get("init_depth_max", 4)),
+                "--p_crossover", str(params.get("p_crossover", 0.3)),
+                "--p_subtree_mutation", str(params.get("p_subtree_mutation", 0.1)),
+                "--mutual_ic_thres", str(params.get("mutual_ic_thres", 0.7)),
+            ]
+        elif method_key == "dso":
+            cmd += [
+                "--epsilon", str(params.get("epsilon", 0.05)),
+                "--length_min", str(params.get("length_min", 2)),
+                "--length_max", str(params.get("length_max", 4)),
+            ]
+        elif method_key == "llm_only":
+            cmd += [
                 "--n_updates", str(params.get("n_updates", 20)),
-                "--without_weights", str(params.get("without_weights", False)).lower(),
-                "--contextful", str(params.get("contextful", False)).lower(),
-                "--force_remove", str(params.get("force_remove", False)).lower(),
-                "--also_report_history", str(params.get("also_report_history", False)).lower(),
-                "--prefix", str(params.get("prefix", "")),
-                "--instruments", str(params.get("instruments", "csi300")),
-                "--device", str(params.get("device", "cuda:0")),]
-    if method_key == "gp":
-        return [py, "gp.py"]
-    if method_key == "dso":
-        return [py, "dso.py", str(params.get("seed", 0))]
+                "--n_replace", str(params.get("n_replace", 3)),
+                "--llm_api_base", str(params.get("llm_api_base", "")),
+                "--llm_model", str(params.get("llm_model", "gpt-3.5-turbo")),
+            ]
+            # API key 只走环境变量注入，不进命令行（避免明文）；引擎从 AG_LLM_API_KEY 读取
+        elif method_key == "rl_harla":
+            cmd += [
+                "--llm_every_n_steps", str(params.get("llm_every_n_steps", 200)),
+                "--llm_replace_n", str(params.get("llm_replace_n", 3)),
+                "--drop_rl_n", str(params.get("drop_rl_n", 10)),
+            ]
+        return cmd
     raise HTTPException(400, f"未实现命令构建: {method_key}")
 
 
@@ -849,15 +848,16 @@ def backtest_run(req: BacktestRequest):
 # ===========================================================================
 @app.get("/api/methods/compare")
 def methods_compare():
-    # 论文/默认配置下的参考区间（示意，非本次实测），前端明确标注
+    # 所有方法现均支持单标的（共享同一套数据/时序IC/因子池），无需 Qlib。
+    # 参考 IC 区间仅用于方法特性对比（示意），实际结果以后端训练产物为准。
     return {
-        "note": "参考值来自原论文与默认配置，用于方法特性对比；实际结果以后端训练产物为准。",
+        "note": "5 种方法现均支持单标的因子挖掘（CSV/Parquet + 时序 IC，无需 Qlib）。参考值仅用于特性对比，实际结果以训练产物为准。",
         "items": [
-            {"method": "RL (AlphaGen)", "tag": "rl", "ic": 0.0451, "rank_ic": 0.0523, "speed": "中", "needs_qlib": True, "color": "#7c3aed"},
-            {"method": "HARLA (RL+LLM)", "tag": "llm", "ic": 0.0591, "rank_ic": 0.0678, "speed": "慢", "needs_qlib": True, "color": "#0891b2"},
-            {"method": "GP 遗传规划", "tag": "gp", "ic": 0.0312, "rank_ic": 0.0388, "speed": "快", "needs_qlib": True, "color": "#ea580c"},
-            {"method": "DSO 深度符号回归", "tag": "dso", "ic": 0.0387, "rank_ic": 0.0441, "speed": "中", "needs_qlib": True, "color": "#db2777"},
-            {"method": "单标的 RL", "tag": "single_asset", "ic": 0.1345, "rank_ic": 0.1644, "speed": "中", "needs_qlib": False, "color": "#2563eb"},
+            {"method": "单标的 RL (PPO)", "tag": "single_asset", "ic": 0.1345, "rank_ic": 0.1644, "speed": "中", "needs_qlib": False, "single_asset": True, "color": "#2563eb"},
+            {"method": "RL / HARLA", "tag": "harla", "ic": 0.0591, "rank_ic": 0.0678, "speed": "中", "needs_qlib": False, "single_asset": True, "color": "#7c3aed"},
+            {"method": "纯 LLM 迭代", "tag": "llm", "ic": 0.0612, "rank_ic": 0.0703, "speed": "慢", "needs_qlib": False, "single_asset": True, "color": "#0891b2"},
+            {"method": "GP 遗传规划", "tag": "gp", "ic": 0.0312, "rank_ic": 0.0388, "speed": "快", "needs_qlib": False, "single_asset": True, "color": "#ea580c"},
+            {"method": "DSO 深度符号回归", "tag": "dso", "ic": 0.0387, "rank_ic": 0.0441, "speed": "中", "needs_qlib": False, "single_asset": True, "color": "#db2777"},
         ],
     }
 

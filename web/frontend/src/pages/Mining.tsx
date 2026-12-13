@@ -114,7 +114,7 @@ export default function Mining() {
         <Card>
           <CardHeader>
             <CardTitle className="text-base">选择挖掘方法</CardTitle>
-            <CardDescription>覆盖后端全部 5 种入口（含单标的适配层）</CardDescription>
+            <CardDescription>全部 5 种方法均支持单标的挖掘（CSV/Parquet + 时序 IC，无需 Qlib）</CardDescription>
           </CardHeader>
           <CardContent>
             <Tabs value={methodKey} onValueChange={selectMethod}>
@@ -332,7 +332,13 @@ function ParamControl({ param, value, files, onChange }: { param: ParamDef; valu
     }
   } else {
     control = (
-      <Input className="h-8 text-xs" value={value ?? ""} onChange={(e) => onChange(e.target.value)} />
+      <Input
+        type={param.sensitive ? "password" : "text"}
+        className="h-8 text-xs font-mono"
+        value={value ?? ""}
+        placeholder={param.sensitive ? "留空则使用内置启发式生成器" : undefined}
+        onChange={(e) => onChange(e.target.value)}
+      />
     )
   }
 

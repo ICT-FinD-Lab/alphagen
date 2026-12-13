@@ -80,7 +80,7 @@ export type GlobalConfigItem = {
 export type ParamDef = {
   key: string; label: string; type: string; default: any; desc: string
   required?: boolean; options?: string[]; option_labels?: Record<string, string>
-  showWhen?: Record<string, any[]>
+  showWhen?: Record<string, any[]>; sensitive?: boolean
   min?: number; max?: number; step?: number
 }
 

@@ -162,6 +162,54 @@ OUTPUT_PARAMS = [
 ]
 
 # ---------------------------------------------------------------------------
+# 单标的公共参数：所有方法(RL/HARLA/LLM/GP/DSO)都可在单标的上挖掘
+# 数据统一走 CSV/Parquet，评价统一走时序 IC
+# ---------------------------------------------------------------------------
+SINGLE_ASSET_CORE = [
+    {"key": "data", "label": "数据文件(单标的)", "type": "datafile", "default": "", "required": True,
+     "desc": "CSV/Parquet/Feather，含 date/open/high/low/close/volume；留空用示例数据"},
+    {"key": "target_horizon", "label": "预测周期(根K线)", "type": "int",
+     "default": 5, "min": 1, "max": 60, "step": 1,
+     "desc": "未来 N 根 K 线收益作为时序 IC 的目标；日线5≈1周"},
+    {"key": "pool_capacity", "label": "因子池容量", "type": "int",
+     "default": 10, "min": 2, "max": 100, "step": 1,
+     "desc": "最多保留多少条因子"},
+    {"key": "steps", "label": "搜索步数", "type": "int",
+     "default": 2000, "min": 100, "max": 200000, "step": 100,
+     "desc": "搜索迭代步数；GP 为代数×种群，越大越充分但越慢"},
+    {"key": "device", "label": "计算设备", "type": "select",
+     "default": "cpu", "options": ["cpu", "cuda", "cuda:0"], "desc": "torch 设备"},
+    {"key": "train_end", "label": "训练截止日", "type": "str",
+     "default": "", "desc": "按时间切分训练集；留空自动取前 80%"},
+    {"key": "oos_start", "label": "样本外起始日", "type": "str",
+     "default": "", "desc": "样本外起点；留空自动取后 20%"},
+    {"key": "seed", "label": "随机种子", "type": "int",
+     "default": 0, "min": 0, "max": 99999, "step": 1, "desc": "固定随机性便于复现"},
+    {"key": "pool_type", "label": "因子池类型", "type": "select",
+     "options": ["mse", "mean_std"],
+     "option_labels": {"mse": "MSE(默认)", "mean_std": "Mean-Std(ICIR 目标)"},
+     "default": "mse", "desc": "MseAlphaPool 或 MeanStdAlphaPool"},
+    {"key": "ic_lower_bound", "label": "入池 IC 下界", "type": "float",
+     "default": 0.0, "min": 0.0, "max": 0.5, "step": 0.01, "desc": "因子入池的最低 IC；0 表示不设下限"},
+    {"key": "max_backtrack_days", "label": "数据回看天数", "type": "int",
+     "default": 60, "min": 20, "max": 120, "step": 5,
+     "desc": "计算滚动因子时额外向前取的天数，避免开头 NaN"},
+    {"key": "rank_ic", "label": "用 Rank IC 评价", "type": "bool", "default": False,
+     "desc": "以 Spearman 秩相关取代 Pearson 作为入池口径（更稳健）"},
+]
+
+# LLM 方法的 API 配置（可选；不填则用内置启发式提案器）
+LLM_API_PARAMS = [
+    {"key": "llm_api_base", "label": "LLM API 地址", "type": "str", "default": "",
+     "desc": "OpenAI 兼容 /chat/completions 的 base URL；留空用内置启发式生成器"},
+    {"key": "llm_api_key", "label": "LLM API Key", "type": "str", "default": "", "sensitive": True,
+     "desc": "API 密钥（通过环境变量安全注入）；留空用内置启发式生成器（无需外网）"},
+    {"key": "llm_model", "label": "LLM 模型名", "type": "str", "default": "gpt-3.5-turbo",
+     "desc": "调用的模型名称"},
+]
+
+
+# ---------------------------------------------------------------------------
 # 2. 训练方法及其全部参数。每个参数:
 #    key,label,type(int/float/bool/str/select),default,description, [options/min/max/step]
 # ---------------------------------------------------------------------------
@@ -186,80 +234,54 @@ METHODS: List[Dict[str, Any]] = [
     },
     {
         "key": "rl_harla",
-        "name": "横截面 RL / HARLA",
-        "tag": "rl",
+        "name": "RL / HARLA (单标的)",
+        "tag": "harla",
         "color": "#7c3aed",
-        "desc": "原论文主实验：在股票池上做横截面选股，可选结合 LLM 交互式迭代(HARLA)。需要 Qlib 数据。",
-        "entry": "scripts.rl.main",
-        "params": [
-            {"key": "random_seeds", "label": "随机种子", "type": "int", "default": 0, "min": 0, "max": 99999, "step": 1, "desc": "随机种子"},
-            {"key": "pool_capacity", "label": "因子池容量", "type": "int", "default": 20, "min": 10, "max": 100, "step": 10, "desc": "池容量(10/20/50/100)"},
-            {"key": "instruments", "label": "股票池", "type": "select", "default": "csi300", "options": ["csi300", "csi500", "csi1000"], "desc": "中证指数成分股"},
-            {"key": "steps", "label": "训练步数(空=自动)", "type": "int", "default": 0, "min": 0, "max": 1000000, "step": 10000, "desc": "0 表示按池容量自动选择"},
-            {"key": "alphagpt_init", "label": "LLM初始化因子池", "type": "bool", "default": False, "desc": "用 AlphaGPT 预生成因子做初始池"},
-            {"key": "use_llm", "label": "启用LLM(HARLA)", "type": "bool", "default": False, "desc": "训练中周期性调用大模型改因子"},
-            {"key": "drop_rl_n", "label": "LLM前淘汰数", "type": "int", "default": 10, "min": 1, "max": 50, "step": 1, "desc": "调用LLM前丢弃最差的N条因子"},
-            {"key": "llm_every_n_steps", "label": "LLM调用间隔(步)", "type": "int", "default": 25000, "min": 1000, "max": 200000, "step": 1000, "desc": "每N步调用一次LLM"},
-            {"key": "llm_replace_n", "label": "LLM替换因子数", "type": "int", "default": 3, "min": 1, "max": 20, "step": 1, "showWhen": {"use_llm": [True]}, "desc": "每次调用LLM替换的因子条数；仅启用LLM时生效"},
-            {"key": "device", "label": "计算设备", "type": "select", "default": "cuda:0", "options": ["cuda:0", "cpu", "cuda:1"], "desc": "原脚本写死 cuda:0，现可调；需 Qlib 数据环境"},
-        ] + NETWORK_PARAMS + POOL_PARAMS + PPO_PARAMS,
-    },
-    {
-        "key": "llm_only",
-        "name": "纯 LLM 迭代",
-        "tag": "llm",
-        "color": "#0891b2",
-        "desc": "完全靠大语言模型交互式生成/改写因子，无需 RL。需要 Qlib 数据 + 大模型 API。",
-        "entry": "scripts.llm_only.run_experiment",
-        "params": [
-            {"key": "pool_size", "label": "因子池大小", "type": "int", "default": 20, "min": 5, "max": 100, "step": 1, "desc": "最大池容量"},
-            {"key": "n_replace", "label": "每轮替换数", "type": "int", "default": 3, "min": 1, "max": 20, "step": 1, "desc": "每次迭代替换N条因子"},
-            {"key": "n_updates", "label": "迭代轮数", "type": "int", "default": 20, "min": 1, "max": 200, "step": 1, "desc": "运行N轮交互"},
-            {"key": "without_weights", "label": "不报告权重", "type": "bool", "default": False, "desc": "不把因子权重告诉LLM"},
-            {"key": "contextful", "label": "保留上下文", "type": "bool", "default": False, "desc": "对话保留历史上下文"},
-            {"key": "force_remove", "label": "强制淘汰", "type": "bool", "default": False, "desc": "强制移除最旧因子"},
-            {"key": "also_report_history", "label": "报告更新历史", "type": "bool", "default": False, "desc": "把因子池更新历史也告诉LLM"},
-            {"key": "prefix", "label": "输出目录前缀", "type": "str", "default": "", "desc": "输出目录名前缀，便于区分多次实验；留空则用时间戳"},
-            {"key": "instruments", "label": "股票池", "type": "select", "default": "csi300", "options": ["csi300", "csi500", "csi1000"], "desc": "原脚本写死 csi300，现可调"},
-            {"key": "device", "label": "计算设备", "type": "select", "default": "cuda:0", "options": ["cuda:0", "cpu", "cuda:1"], "desc": "原脚本写死 cuda:0，现可调"},
+        "desc": "单标的强化学习探索 + HARLA 风格周期性改写最差因子。RL 路线见“单标的 RL”，此方法用轻量随机策略探索并周期干预，无需 Qlib。",
+        "entry": "single_asset.all_methods --method harla",
+        "params": SINGLE_ASSET_CORE + [
+            {"key": "llm_every_n_steps", "label": "干预间隔(步)", "type": "int", "default": 200, "min": 10, "max": 10000, "step": 10, "desc": "每 N 步淘汰最差因子并注入改写候选"},
+            {"key": "llm_replace_n", "label": "每次改写因子数", "type": "int", "default": 3, "min": 1, "max": 20, "step": 1, "desc": "每次干预改写的因子条数"},
         ],
     },
     {
+        "key": "llm_only",
+        "name": "纯 LLM 迭代 (单标的)",
+        "tag": "llm",
+        "color": "#0891b2",
+        "desc": "单标的上靠 LLM 迭代生成/改写因子（时序 IC 评价）。配置 API 走真实大模型，不配置则用内置启发式提案器，无需外网。",
+        "entry": "single_asset.all_methods --method llm",
+        "params": SINGLE_ASSET_CORE + [
+            {"key": "n_updates", "label": "迭代轮数", "type": "int", "default": 20, "min": 1, "max": 200, "step": 1, "desc": "运行 N 轮生成/改写"},
+            {"key": "n_replace", "label": "每轮提案数", "type": "int", "default": 3, "min": 1, "max": 20, "step": 1, "desc": "每轮生成/改写的候选数"},
+        ] + LLM_API_PARAMS,
+    },
+    {
         "key": "gp",
-        "name": "遗传规划 GP",
+        "name": "遗传规划 GP (单标的)",
         "tag": "gp",
         "color": "#ea580c",
-        "desc": "基线方法：用 gplearn 做符号回归式的因子搜索。需要 Qlib 数据。",
-        "entry": "gp",
-        "params": [
-            {"key": "population_size", "label": "种群规模", "type": "int", "default": 1000, "min": 100, "max": 5000, "step": 100, "desc": "每代个体数"},
-            {"key": "generations", "label": "迭代代数", "type": "int", "default": 40, "min": 5, "max": 200, "step": 5, "desc": "进化代数"},
-            {"key": "init_depth_min", "label": "初始深度下限", "type": "int", "default": 2, "min": 1, "max": 10, "step": 1, "desc": "表达式树初始深度"},
-            {"key": "init_depth_max", "label": "初始深度上限", "type": "int", "default": 6, "min": 2, "max": 15, "step": 1, "desc": "表达式树初始深度"},
+        "desc": "单标的上用遗传规划做符号因子搜索（种群+选择+交叉+变异），时序 IC 作适应度，无需 Qlib。",
+        "entry": "single_asset.all_methods --method gp",
+        "params": SINGLE_ASSET_CORE + [
+            {"key": "population_size", "label": "种群规模", "type": "int", "default": 100, "min": 20, "max": 2000, "step": 20, "desc": "每代个体数"},
+            {"key": "init_depth_min", "label": "初始深度下限", "type": "int", "default": 2, "min": 1, "max": 10, "step": 1, "desc": "表达式树初始深度下限"},
+            {"key": "init_depth_max", "label": "初始深度上限", "type": "int", "default": 4, "min": 2, "max": 15, "step": 1, "desc": "表达式树初始深度上限"},
             {"key": "p_crossover", "label": "交叉概率", "type": "float", "default": 0.3, "min": 0, "max": 1, "step": 0.05, "desc": "交叉算子概率"},
-            {"key": "p_subtree_mutation", "label": "子树变异概率", "type": "float", "default": 0.1, "min": 0, "max": 1, "step": 0.05, "desc": "子树变异概率"},
-            {"key": "capacity", "label": "因子池容量", "type": "int", "default": 20, "min": 2, "max": 100, "step": 1, "desc": "最终因子池大小"},
-            {"key": "mutual_ic_thres", "label": "去重IC阈值", "type": "float", "default": 0.7, "min": 0, "max": 1, "step": 0.05, "desc": "入池时与已有因子的相关性上限，越大越宽松"},
-            {"key": "seed", "label": "随机种子", "type": "int", "default": 2, "min": 0, "max": 99999, "step": 1, "desc": "随机种子"},
-            {"key": "device", "label": "计算设备", "type": "select", "options": ["cpu", "cuda:0"], "default": "cpu", "desc": "原脚本写死 cuda:0，现可切换；需 qlib 数据环境"},
+            {"key": "p_subtree_mutation", "label": "变异概率", "type": "float", "default": 0.1, "min": 0, "max": 1, "step": 0.05, "desc": "子树变异概率"},
         ],
     },
     {
         "key": "dso",
-        "name": "深度符号回归 DSO",
+        "name": "深度符号回归 DSO (单标的)",
         "tag": "dso",
         "color": "#db2777",
-        "desc": "基线方法：用 DSO 深度强化学习做符号优化。需要 Qlib 数据。",
-        "entry": "dso",
-        "params": [
-            {"key": "seed", "label": "随机种子", "type": "int", "default": 0, "min": 0, "max": 99999, "step": 1, "desc": "随机种子(sys.argv[1])"},
-            {"key": "n_samples", "label": "训练样本数", "type": "int", "default": 20000, "min": 1000, "max": 200000, "step": 1000, "desc": "DSO 采样数"},
-            {"key": "batch_size", "label": "批大小", "type": "int", "default": 128, "min": 16, "max": 1024, "step": 16, "desc": "训练批大小"},
-            {"key": "epsilon", "label": "探索率", "type": "float", "default": 0.05, "min": 0, "max": 1, "step": 0.01, "desc": "epsilon 贪婪探索"},
-            {"key": "length_min", "label": "表达式最小长度", "type": "int", "default": 2, "min": 1, "max": 10, "step": 1, "desc": "先验长度下限"},
-            {"key": "length_max", "label": "表达式最大长度", "type": "int", "default": 20, "min": 5, "max": 50, "step": 1, "desc": "先验长度上限"},
-            {"key": "capacity", "label": "因子池容量", "type": "int", "default": 10, "min": 2, "max": 100, "step": 1, "desc": "最终因子池大小"},
-            {"key": "device", "label": "计算设备", "type": "select", "options": ["cpu", "cuda:0"], "default": "cpu", "desc": "原脚本写死 cuda:0，现可切换；需 qlib 数据环境"},
+        "desc": "单标的上用优先队列贪心束搜索做深度符号优化（逐步扩展表达式树），时序 IC 作引导，无需 Qlib。",
+        "entry": "single_asset.all_methods --method dso",
+        "params": SINGLE_ASSET_CORE + [
+            {"key": "epsilon", "label": "探索率", "type": "float", "default": 0.05, "min": 0, "max": 1, "step": 0.01, "desc": "epsilon 贪婪：随机引入新表达式的概率"},
+            {"key": "length_min", "label": "表达式最小深度", "type": "int", "default": 2, "min": 1, "max": 10, "step": 1, "desc": "初始表达式最小深度"},
+            {"key": "length_max", "label": "表达式最大深度", "type": "int", "default": 4, "min": 2, "max": 10, "step": 1, "desc": "扩展时表达式最大深度"},
         ],
     },
 ]

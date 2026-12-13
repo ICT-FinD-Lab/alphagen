@@ -90,6 +90,7 @@ def run(
     batch_size: int = 128,
     max_backtrack_days: int = 60,
     ic_lower_bound: float = 0.0,
+    rank_ic: bool = False,
     save_dir: str = "./out/single_asset",
 ):
     """单标的时序因子挖掘。
@@ -139,8 +140,8 @@ def run(
     # ★ 关键：单标的的 target = 未来 h 根 K 线的收益。负 delta 表示前视。
     target = Ref(close, -target_horizon) / close - 1.0
 
-    calc_train = TimeSeriesAlphaCalculator(train_data, target=target)
-    calc_oos = TimeSeriesAlphaCalculator(oos_data, target=target)
+    calc_train = TimeSeriesAlphaCalculator(train_data, target=target, rank_ic=rank_ic)
+    calc_oos = TimeSeriesAlphaCalculator(oos_data, target=target, rank_ic=rank_ic)
 
     # ★ 因子池类型可选：mse / mean_std（原来是死代码，现暴露到前端）
     pool_key = (pool_type or "mse").lower().replace("-", "_")
