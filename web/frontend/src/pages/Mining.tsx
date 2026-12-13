@@ -1,7 +1,7 @@
 import * as React from "react"
 import {
   Play, Square, Terminal, Copy, Check, Loader2, ChevronDown, ChevronUp,
-  Info, Trash2, RefreshCw, CircleDot, Clock,
+  Info, RefreshCw, CircleDot,
 } from "lucide-react"
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -13,7 +13,6 @@ import { Slider } from "@/components/ui/slider"
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Progress } from "@/components/ui/progress"
-import { Separator } from "@/components/ui/separator"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { cn } from "@/lib/utils"
 import { api, type Catalog, type MethodDef, type ParamDef } from "@/lib/api"
@@ -148,7 +147,7 @@ export default function Mining() {
             {method && <Badge variant="outline">{method.params.length} 个参数</Badge>}
           </CardHeader>
           <CardContent className="space-y-5">
-            {method?.params.map((p, idx) => {
+            {method?.params.map((p) => {
               const basicKeys = ["data", "target_horizon", "pool_capacity", "steps", "instruments", "pool_size", "n_updates", "population_size", "generations", "n_samples", "policy", "n_layers", "d_model", "dropout"]
               const advanced = !basicKeys.includes(p.key)
               if (advanced && !showAdvanced) return null

@@ -1,10 +1,10 @@
 import * as React from "react"
-import { GitCompareArrows, Info, Check, X, Clock, Database } from "lucide-react"
+import { Info, Check, X, Clock, Database } from "lucide-react"
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, Cell } from "recharts"
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table"
-import { api, type Catalog } from "@/lib/api"
+import { api } from "@/lib/api"
 
 const METHOD_META: Record<string, { full: string; desc: string; pros: string; cons: string }> = {
   rl: { full: "AlphaGen (RL)", desc: "强化学习逐 token 构建表达式，按因子池组合表现给奖励", pros: "目标端到端、发现互补因子", cons: "需大量训练步数" },
