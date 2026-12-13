@@ -1,9 +1,8 @@
 from abc import ABCMeta, abstractmethod
-from typing import List, Type, Union, Tuple
+from typing import List, Type, Union, Tuple, Optional
 
 import torch
 from torch import Tensor
-from alphagen.utils.maybe import Maybe, some, none
 from alphagen_qlib.stock_data import StockData, FeatureType
 
 
@@ -116,40 +115,40 @@ class Operator(Expression):
 
     @classmethod
     @abstractmethod
-    def validate_parameters(cls, *args) -> Maybe[str]: ...
+    def validate_parameters(cls, *args) -> Optional[str]: ...
 
     @classmethod
-    def _check_arity(cls, *args) -> Maybe[str]:
+    def _check_arity(cls, *args) -> Optional[str]:
         arity = cls.n_args()
         if len(args) == arity:
-            return none(str)
+            return None
         else:
-            return some(f"{cls.__name__} expects {arity} operand(s), but received {len(args)}")
+            return f"{cls.__name__} expects {arity} operand(s), but received {len(args)}"
 
     @classmethod
-    def _check_exprs_featured(cls, args: list) -> Maybe[str]:
+    def _check_exprs_featured(cls, args: list) -> Optional[str]:
         any_is_featured: bool = False
         for i, arg in enumerate(args):
             if not isinstance(arg, (Expression, float)):
-                return some(f"{arg} is not a valid expression")
+                return f"{arg} is not a valid expression"
             if isinstance(arg, DeltaTime):
-                return some(f"{cls.__name__} expects a normal expression for operand {i + 1}, "
-                            f"but got {arg} (a DeltaTime)")
+                return f"{cls.__name__} expects a normal expression for operand {i + 1}, " \
+                       f"but got {arg} (a DeltaTime)"
             any_is_featured = any_is_featured or (isinstance(arg, Expression) and arg.is_featured)
         if not any_is_featured:
             if len(args) == 1:
-                return some(f"{cls.__name__} expects a featured expression for its operand, "
-                            f"but {args[0]} is not featured")
+                return f"{cls.__name__} expects a featured expression for its operand, " \
+                       f"but {args[0]} is not featured"
             else:
-                return some(f"{cls.__name__} expects at least one featured expression for its operands, "
-                            f"but none of {args} is featured")
-        return none(str)
+                return f"{cls.__name__} expects at least one featured expression for its operands, " \
+                       f"but none of {args} is featured"
+        return None
 
     @classmethod
-    def _check_delta_time(cls, arg) -> Maybe[str]:
+    def _check_delta_time(cls, arg) -> Optional[str]:
         if not isinstance(arg, (DeltaTime, int)):
-            return some(f"{cls.__name__} expects a DeltaTime as its last operand, but {arg} is not")
-        return none(str)
+            return f"{cls.__name__} expects a DeltaTime as its last operand, but {arg} is not"
+        return None
 
     @property
     @abstractmethod
@@ -170,8 +169,8 @@ class UnaryOperator(Operator):
     def category_type(cls): return UnaryOperator
 
     @classmethod
-    def validate_parameters(cls, *args) -> Maybe[str]:
-        return cls._check_arity(*args).or_else(lambda: cls._check_exprs_featured([args[0]]))
+    def validate_parameters(cls, *args) -> Optional[str]:
+        return cls._check_arity(*args) or cls._check_exprs_featured([args[0]])
 
     def evaluate(self, data: StockData, period: slice = slice(0, 1)) -> Tensor:
         return self._apply(self._operand.evaluate(data, period))
@@ -198,8 +197,8 @@ class BinaryOperator(Operator):
     def category_type(cls): return BinaryOperator
 
     @classmethod
-    def validate_parameters(cls, *args) -> Maybe[str]:
-        return cls._check_arity(*args).or_else(lambda: cls._check_exprs_featured([args[0], args[1]]))
+    def validate_parameters(cls, *args) -> Optional[str]:
+        return cls._check_arity(*args) or cls._check_exprs_featured([args[0], args[1]])
 
     def evaluate(self, data: StockData, period: slice = slice(0, 1)) -> Tensor:
         return self._apply(self._lhs.evaluate(data, period), self._rhs.evaluate(data, period))
@@ -228,12 +227,10 @@ class RollingOperator(Operator):
     def category_type(cls): return RollingOperator
 
     @classmethod
-    def validate_parameters(cls, *args) -> Maybe[str]:
-        return cls._check_arity(*args).or_else(
-            lambda: cls._check_exprs_featured([args[0]])
-        ).or_else(
-            lambda: cls._check_delta_time(args[1])
-        )
+    def validate_parameters(cls, *args) -> Optional[str]:
+        return (cls._check_arity(*args)
+                or cls._check_exprs_featured([args[0]])
+                or cls._check_delta_time(args[1]))
 
     def evaluate(self, data: StockData, period: slice = slice(0, 1)) -> Tensor:
         start = period.start - self._delta_time + 1
@@ -268,12 +265,10 @@ class PairRollingOperator(Operator):
     def category_type(cls): return PairRollingOperator
 
     @classmethod
-    def validate_parameters(cls, *args) -> Maybe[str]:
-        return cls._check_arity(*args).or_else(
-            lambda: cls._check_exprs_featured([args[0], args[1]])
-        ).or_else(
-            lambda: cls._check_delta_time(args[2])
-        )
+    def validate_parameters(cls, *args) -> Optional[str]:
+        return (cls._check_arity(*args)
+                or cls._check_exprs_featured([args[0], args[1]])
+                or cls._check_delta_time(args[2]))
 
     def _unfold_one(self, expr: Expression,
                     data: StockData, period: slice = slice(0, 1)) -> Tensor:

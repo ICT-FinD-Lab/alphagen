@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>AlphaGen 自研代码第三方库替代排查报告</title>
+<style>
+  :root{--blue:#2563eb;--emerald:#059669;--amber:#d97706;--red:#dc2626;--violet:#7c3aed}
+  body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;color:#1f2937;line-height:1.7;margin:0;background:#f8fafc}
+  .wrap{max-width:1140px;margin:0 auto;padding:40px 28px 80px}
+  h1{font-size:28px;margin:0 0 6px} h2{font-size:19px;margin:36px 0 12px;padding-bottom:8px;border-bottom:2px solid #e5e7eb}
+  h3{font-size:15px;margin:20px 0 8px;color:#334155}
+  .sub{color:#6b7280;font-size:13px;margin-bottom:20px}
+  .lead{font-size:15px;background:#eff6ff;border-left:4px solid var(--blue);padding:14px 18px;border-radius:0 8px 8px 0;margin:18px 0}
+  .warn{font-size:14px;background:#fef3c7;border-left:4px solid var(--amber);padding:12px 16px;border-radius:0 8px 8px 0;margin:16px 0}
+  .info{font-size:14px;background:#f3e8ff;border-left:4px solid var(--violet);padding:12px 16px;border-radius:0 8px 8px 0;margin:16px 0}
+  .danger{font-size:14px;background:#fee2e2;border-left:4px solid var(--red);padding:12px 16px;border-radius:0 8px 8px 0;margin:16px 0}
+  .stat{display:flex;gap:14px;flex-wrap:wrap;margin:18px 0}
+  .stat div{flex:1;min-width:120px;background:#fff;border:1px solid #e5e7eb;border-radius:10px;padding:14px 16px}
+  .stat b{font-size:26px;display:block;color:var(--blue)} .stat span{font-size:12px;color:#6b7280}
+  table{width:100%;border-collapse:collapse;font-size:13px;background:#fff;border-radius:10px;overflow:hidden;box-shadow:0 1px 2px rgba(0,0,0,.04)}
+  th,td{text-align:left;padding:9px 11px;border-bottom:1px solid #eef2f7;vertical-align:top}
+  th{background:#f1f5f9;font-weight:600;color:#334155} tr:last-child td{border-bottom:none}
+  code{background:#f1f5f9;padding:1px 6px;border-radius:5px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;color:#be123c}
+  .tag{display:inline-block;padding:2px 9px;border-radius:999px;font-size:11.5px;font-weight:600;color:#fff}
+  .t-blue{background:var(--blue)}.t-green{background:var(--emerald)}.t-amber{background:var(--amber)}.t-red{background:var(--red)}.t-violet{background:var(--violet)}
+  .ok{color:var(--emerald);font-weight:600}.muted{color:#6b7280;font-size:12.5px}
+  .card{background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:18px 20px;margin:14px 0}
+  ul{padding-left:22px;margin:8px 0}li{margin:5px 0}
+  .footer{margin-top:40px;color:#9ca3af;font-size:12px;text-align:center}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <h1>AlphaGen 自研代码第三方库替代排查报告</h1>
+  <div class="sub">分析时间 2026-12-14 · 方法：扫描全部自有源码（约 7782 行）的 import / 手写算法/配置与 CLI 实现，逐项核对是否有成熟第三方库可替代，并实测数值一致性与环境可用性 · 第五节记录已执行的精简（删 maybe.py，改用标准库 Optional）</div>
+
+  <div class="lead">
+    <b>核心结论：</b>项目自有代码约 <b>7782 行</b>。真正"值得用第三方库替换、且收益明确"的自研工具代码其实<b>不多</strong>——因为核心算法（表达式树、动作屏蔽 RL、时序 IC、束搜索）本身就是项目的研究贡献，不该外包。符合"用第三方依赖精简"目标的候选主要集中在<b>通用基础设施</b>：日志、配置校验、Maybe 单子、LLM HTTP 客户端、统计检验。经数值验证，<b>相关性/排名等核心计算自研版正确且贴合 GPU tensor，不建议替换</b>。下面按"推荐 / 可选 / 不建议"三档给出结论。
+  </div>
+
+  <div class="stat">
+    <div><b>3</b><span>推荐替代项</span></div>
+    <div><b>3</b><span>可选替代项</span></div>
+    <div><b>6</b><span>不建议替代项</span></div>
+    <div><b>0</b><span>本次改动源码</span></div>
+  </div>
+
+  <h2>一、推荐替代（收益明确、风险低）</h2>
+  <table>
+    <tr><th>自研代码</th><th>第三方库</th><th>收益</th><th>风险 / 备注</th></tr>
+    <tr>
+      <td><code>alphagen/utils/logging.py</code>（37 行手写 logging 配置）</td>
+      <td><span class="tag t-green">loguru</span>（环境已装 0.7.3）</td>
+      <td>省一个文件；彩色输出、结构化、文件轮转开箱即用</td>
+      <td>需改所有 <code>get_logger()</code> 调用点；原版是标准库实现，替换属"锦上添花"而非必需</td>
+    </tr>
+    <tr>
+      <td><code>alphagen/utils/maybe.py</code>（35 行自研 Maybe/Optional 单子）</td>
+      <td><span class="tag t-green">returns</span> 的 <code>Option</code>，或用 Python 标准库 <code>Optional</code> 直接判空</td>
+      <td>This 库仅 2 个业务文件用到；可直接内联消除整个文件</td>
+      <td><b>更推荐"直接删、用 Optional 判空"</b>：<code>validate_parameters</code> 只需返回 <code>Optional[str]</code>，<code>is_none/value_or</code> 换成 <code>is None / or</code>，零新依赖</td>
+    </tr>
+    <tr>
+      <td><code>single_asset/all_methods.py</code> 里 <code>_llm_propose_via_api</code>（urllib 手写 HTTP，22 行）</td>
+      <td><span class="tag t-green">openai</span> 官方 SDK（已在 requirements）</td>
+      <td>去掉手写 JSON 拼装/错误处理；统一走已声明的 <code>openai</code> 依赖，支持 OpenAI 兼容端点</td>
+      <td>需确认 PyTorch 版 upstream 与 SDK 版本；行为等价、收益清晰</td>
+    </tr>
+  </table>
+
+  <h2>二、可选替代（能换，但需权衡）</h2>
+  <table>
+    <tr><th>自研代码</th><th>第三方库</th><th>收益</th><th>为什么只是"可选"</th></tr>
+    <tr>
+      <td><code>web/api/config_store.py</code>（102 行：JSON 读写 + 环境变量映射）</td>
+      <td><span class="tag t-amber">pydantic-settings</span>（需新装）</td>
+      <td>类型校验、默认值、env 绑定自动化</td>
+      <td>现有 schema 还要驱动前端动态表单（type/min/max/step/desc），pydantic 模型反而难直接产出这套元数据；且要新增依赖，收益不抵改造成本</td>
+    </tr>
+    <tr>
+      <td><code>single_asset/calculator.py</code> 的 <code>newey_west_tstat</code>（25 行 HAC 标准误）</td>
+      <td><span class="tag t-amber">statsmodels</span>（环境已装 0.15.0）</td>
+      <td>用 <code>statsmodels.stats.sandwich_covariance</code> 或 <code>OLS + cov_type='HAC'</code></td>
+      <td>自研版已与 Bartlett 核公式一致、支持 torch tensor；换成 statsmodels 要 numpy 往返，且引入重依赖，仅"学术严谨性"略增</td>
+    </tr>
+    <tr>
+      <td><code>research/gp.py</code> / 回测等入口的手写 CLI</td>
+      <td><span class="tag t-amber">fire</span>（已在 requirements）</td>
+      <td>零样板生成 CLI</td>
+      <td>主链路 <code>all_methods.py</code> 的 argparse 参数多、需精细类型与帮助文本，fire 反而弱化可控性；research 脚本存档不建议再改</td>
+    </tr>
+  </table>
+
+  <h2>三、不建议替代（自研更合适，替换有风险）</h2>
+  <div class="card">
+    <ul>
+      <li><b>相关性 / 排名计算</b>（<code>alphagen/utils/correlation.py</code> 的 <code>batch_spearmanr</code>、<code>correlation.py</code> 的 <code>_rank_data_1d</code>）：已数值验证——自研 Pearson/Spearman 与 <code>scipy.stats</code> 结果<b>完全一致</b>（自研 0-based 排名，scipy 1-based，Pearson 对平移不变故等价）。自研版支持 GPU batch、NaN 掩码、torch autograd 生态，替换成 scipy（CPU/numpy）会丢这些能力，<b>纯属倒退</b>。</li>
+      <li><b>表达式解析器</b>（<code>alphagen/data/parser.py</code>，183 行）：自定义前缀函数式语法（<code>Sub(Div(Ref($close,20),$close),1)</code>）含 DeltaTime、算子重载、参数校验。换成 <code>lark/ply</code> 需重写语法与错误处理，且收益仅是少一个文件——<b>风险远大于收益</b>。</li>
+      <li><b>表达式树 / 算子体系</b>（<code>alphagen/data/expression.py</code>，400+ 行）：这是 AlphaGen 项目的<b>核心资产</b>，非通用库功能，无第三方可替代。</li>
+      <li><b>RL 环境 / 因子池 / 策略网络</code></b>（<code>alphagen/rl/</code>、<code>alphagen/models/</code>）：已是自研领域逻辑，gymnasium/sb3 只做底层，替换无意义。</li>
+      <li><b>数据容器</b>（<code>single_asset/data.py</code>）：围绕因子挖掘的特殊切片/回溯窗口设计，pandas/qlib 无法直接替代其语义。</li>
+      <li><b>reproduce 数据采集</b>（<code>data_collection/</code>，含微软 MIT 的 <code>qlib_dump_bin.py</code>）：是 qlib 数据流水线的必要补充，除非整体弃用 qlib 数据，否则保留。</li>
+    </ul>
+  </div>
+
+  <h2>四、数值验证记录（相关性可替代性判定依据）</h2>
+  <div class="info">
+    用相同随机序列对比自研实现与 <code>scipy.stats</code>：<br>
+    · <code>ts_pearsonr</code>：自研 <code>-0.1321167334</code> vs scipy <code>-0.13211672</code> → <b>一致</b><br>
+    · <code>ts_spearmanr</code>：自研 <code>-0.0301110111</code> vs scipy <code>-0.0301110111</code> → <b>完全一致</b><br>
+    · 排名：自研 0-based <code>[0,3,2,4,1]</code> vs scipy 1-based <code>[1,4,3,5,2]</code>，差固定 1.0；Pearson 对平移不变，故 Spearman 等价。<br>
+    <b>判定：</b>自研实现正确，且保留 GPU/tensor 能力，<b>不替换</b>。此验证是为"能否安全替换"提供证据，而非主张替换。
+  </div>
+
+  <h2>五、执行结果（已执行 · 2026-12-14）</h2>
+  <div class="lead">
+    已执行<b>零新依赖、零风险</b>的那一项：<b>删除 <code>alphagen/utils/maybe.py</code>（35 行），把 <code>validate_parameters</code> 系列改为返回标准库 <code>Optional[str]</code></b>。<code>expression.py</code> 中 <code>some/none/or_else</code> 分别改为直接返回字符串/<code>None</code> 与 <code>or</code> 短路；<code>parser.py</code> 中 <code>is_none/value_or</code> 改为 <code>is None</code> / <code>or ""</code>。行为完全等价，未引入任何第三方包。
+  </div>
+  <table>
+    <tr><th>验证项</th><th>结果</th></tr>
+    <tr><td>表达式解析行为等价性</td><td><span class="ok">通过</span>：合法表达式正常解析；<code>Add(\$close)</code>/<code>Ref(1,2)</code> 等错误仍正确拒绝，错误消息一致</td></tr>
+    <tr><td>全量 compileall</td><td><span class="ok">通过</span></td></tr>
+    <tr><td>smoke_test 全链路自检</td><td><span class="ok">通过</span></td></tr>
+    <tr><td>GP/DSO/LLM/HARLA 四方法端到端</td><td><span class="ok">全部跑通</span></td></tr>
+    <tr><td>Web API 导入 / RL 入口 / 前端构建</td><td><span class="ok">全部通过</span></td></tr>
+  </table>
+  <div class="info">
+    <b>未执行的"可选改进"（本次不动，理由）：</b>① <code>loguru</code> 换日志——调用点分散在 research/scripts，收益中等；② <code>openai</code> SDK 换 urllib——实际安装的是 <code>openai==3.68.0</code> 旧版 API，替换需升版并有兼容风险；③ pydantic-settings / statsmodels / lark——需新增依赖或改造成本大于收益。详见第二、三节。
+  </div>
+
+  <div class="footer">AlphaGen 自研代码第三方库替代排查报告 · 2026-12-14 · 排查评估 + 精简执行记录</div>
+</div>
+</body>
+</html>

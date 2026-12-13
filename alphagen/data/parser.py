@@ -124,11 +124,11 @@ class ExpressionParser:
             used_operands = operands
             if issubclass(op, (RollingOperator, PairRollingOperator)):
                 used_operands = dt_operands
-            if (msg := op.validate_parameters(*used_operands)).is_none:
+            if (msg := op.validate_parameters(*used_operands)) is None:
                 self._stack.append(op(*used_operands))      # type: ignore
                 return
             else:
-                msgs.add(msg.value_or(""))
+                msgs.add(msg or "")
         raise ExpressionParsingError("; ".join(msgs))
 
     def _tokens_eq(self, lhs: str, rhs: str) -> bool:
