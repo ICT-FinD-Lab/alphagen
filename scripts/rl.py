@@ -173,6 +173,10 @@ def run_single_experiment(
     dropout: float = 0.1,
     pool_type: str = "mse",
     l1_alpha: float = 5e-3,
+    gamma: float = 1.0,
+    ent_coef: float = 0.01,
+    batch_size: int = 128,
+    device: str = "",
 ):
     reseed_everything(seed)
     initialize_qlib("~/.qlib/qlib_data/cn_data")
@@ -199,7 +203,7 @@ def run_single_experiment(
     save_path = os.path.join("./out/results", name_prefix)
     os.makedirs(save_path, exist_ok=True)
 
-    device = torch.device("cuda:0")
+    device = torch.device(device or os.environ.get("AG_DEVICE", "cuda:0"))
     close = Feature(FeatureType.CLOSE)
     target = Ref(close, -20) / close - 1
 
@@ -275,9 +279,9 @@ def run_single_experiment(
         "MlpPolicy",
         env,
         policy_kwargs=policy_kwargs,
-        gamma=1.,
-        ent_coef=0.01,
-        batch_size=128,
+        gamma=gamma,
+        ent_coef=ent_coef,
+        batch_size=batch_size,
         tensorboard_log="./out/tensorboard",
         device=device,
         verbose=1,
@@ -307,6 +311,10 @@ def main(
     pool_type: str = "mse",
     l1_alpha: float = 5e-3,
     llm_replace_n: int = 3,
+    gamma: float = 1.0,
+    ent_coef: float = 0.01,
+    batch_size: int = 128,
+    device: str = "",
 ):
     """
     :param random_seeds: Random seeds
@@ -345,6 +353,10 @@ def main(
             pool_type=pool_type,
             l1_alpha=l1_alpha,
             llm_replace_n=llm_replace_n,
+            gamma=gamma,
+            ent_coef=ent_coef,
+            batch_size=batch_size,
+            device=device,
         )
 
 

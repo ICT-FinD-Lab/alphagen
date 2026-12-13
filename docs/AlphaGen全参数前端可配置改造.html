@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>AlphaGen 全参数前端可配置改造</title>
+<style>
+  :root{--blue:#2563eb;--emerald:#059669;--amber:#d97706;--red:#dc2626}
+  body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;color:#1f2937;line-height:1.7;margin:0;background:#f8fafc}
+  .wrap{max-width:1080px;margin:0 auto;padding:40px 28px 80px}
+  h1{font-size:28px;margin:0 0 6px} h2{font-size:19px;margin:36px 0 12px;padding-bottom:8px;border-bottom:2px solid #e5e7eb}
+  .sub{color:#6b7280;font-size:13px;margin-bottom:20px}
+  .lead{font-size:15px;background:#eff6ff;border-left:4px solid var(--blue);padding:14px 18px;border-radius:0 8px 8px 0;margin:18px 0}
+  .stat{display:flex;gap:14px;flex-wrap:wrap;margin:18px 0}
+  .stat div{flex:1;min-width:130px;background:#fff;border:1px solid #e5e7eb;border-radius:10px;padding:14px 16px}
+  .stat b{font-size:26px;display:block;color:var(--blue)} .stat span{font-size:12px;color:#6b7280}
+  table{width:100%;border-collapse:collapse;font-size:13.5px;background:#fff;border-radius:10px;overflow:hidden;box-shadow:0 1px 2px rgba(0,0,0,.04)}
+  th,td{text-align:left;padding:10px 12px;border-bottom:1px solid #eef2f7;vertical-align:top}
+  th{background:#f1f5f9;font-weight:600;color:#334155} tr:last-child td{border-bottom:none}
+  code{background:#f1f5f9;padding:1px 6px;border-radius:5px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;color:#be123c}
+  .tag{display:inline-block;padding:2px 9px;border-radius:999px;font-size:11.5px;font-weight:600;color:#fff}
+  .t-blue{background:var(--blue)}.t-green{background:var(--emerald)}.t-amber{background:var(--amber)}.t-red{background:var(--red)}
+  .ok{color:var(--emerald);font-weight:600}.muted{color:#6b7280;font-size:12.5px}
+  .flow{background:#18181b;color:#e4e4e7;border-radius:10px;padding:16px 20px;font-family:ui-monospace,monospace;font-size:12.5px;white-space:pre-wrap;line-height:1.7;overflow-x:auto}
+  .card{background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:18px 20px;margin:14px 0}
+  ul{padding-left:22px;margin:8px 0}li{margin:5px 0}
+  .footer{margin-top:40px;color:#9ca3af;font-size:12px;text-align:center}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <h1>AlphaGen 全参数 / 全变量前端可配置改造</h1>
+  <div class="sub">改造时间 2026-12-13 · 目标：让后端所有参数与写死变量都能在前端设置，并且真正生效（不是只读假暴露）</div>
+
+  <div class="lead">
+    <b>一句话结论：</b>此前前端只能设置方法参数，但一批关键变量写死在源码里——全局配置（表达式长度、时间窗、常数、算子集合）在设置页是<b>灰色只读</b>，PPO 超参、数据回看天数、IC 周期、入池 IC 下界、回测截断阈值、数据生成的 GBM 参数全部写死。本次新增<b>运行时配置持久化层</b>，把每条链路打通，现在<b>所有参数与变量都能在前端设置并真实影响训练 / 评价 / 回测 / 数据生成</b>，且经真实训练与端到端 API 验证。
+  </div>
+
+  <div class="stat">
+    <div><b>6</b><span>全局配置变量（可编辑）</span></div>
+    <div><b>22</b><span>单标的 RL 可调参数</span></div>
+    <div><b>12</b><span>数据生成参数</span></div>
+    <div><b>9</b><span>回测参数</span></div>
+    <div><b>100%</b><span>参数链路覆盖</span></div>
+  </div>
+
+  <h2>一、核心机制：配置如何真正生效</h2>
+  <div class="flow">前端设置页 / 参数表单
+        │  POST /api/config  或  /api/train/start
+        ▼
+配置持久化层 web/api/config_store.py  →  runtime_config.json（落盘，重启不丢）
+        │  config_to_env() 生成 AG_* 环境变量
+        ▼
+训练子进程注入环境变量  →  alphagen/config.py 读取 AG_*  →  生效
+        │
+        └─ 方法专属参数走 CLI（fire）或 env（GP/DSO）→ 训练脚本 / 回测 / 评价 / 数据生成</div>
+  <p class="muted">说明：<code>config.py</code> 的所有常量改为「环境变量优先、默认值与原项目完全一致」，未设置时行为与改造前一模一样，保证向后兼容。</p>
+
+  <h2>二、本次开放到前端的变量清单</h2>
+  <table>
+    <tr><th>类别</th><th>变量（原状态）</th><th>现在</th><th>生效方式</th></tr>
+    <tr><td><b>全局配置</b><br><span class="muted">设置页</span></td>
+        <td>MAX_EXPR_LENGTH、MAX_EPISODE_LENGTH、DELTA_TIMES、CONSTANTS、REWARD_PER_STEP、OPERATORS<br><span class="bad">原：灰色只读，需改源码</span></td>
+        <td class="ok">可编辑 + 保存 / 恢复默认</td>
+        <td>环境变量 → config.py（重启训练生效）</td></tr>
+    <tr><td><b>PPO 超参</b><br><span class="muted">两个 RL 方法</span></td>
+        <td>gamma=1.0、ent_coef=0.01、batch_size=128<br><span class="bad">原：写死在 train.py / rl.py</span></td>
+        <td class="ok">前端输入框可调</td><td>CLI --gamma / --ent_coef / --batch_size</td></tr>
+    <tr><td><b>数据窗口</b></td>
+        <td>max_backtrack_days=60<br><span class="bad">原：写死</span></td>
+        <td class="ok">可调</td><td>CLI / evaluate 请求体</td></tr>
+    <tr><td><b>评价口径</b></td>
+        <td>ic_period(滚动 IC)=20<br><span class="bad">原：写死</span></td>
+        <td class="ok">表达式页可调</td><td>evaluate 请求体 → calc_icir / calc_ic_series</td></tr>
+    <tr><td><b>因子池</b></td>
+        <td>ic_lower_bound=None<br><span class="bad">原：写死</span></td>
+        <td class="ok">可调（0=不设下限）</td><td>CLI --ic_lower_bound</td></tr>
+    <tr><td><b>输出路径</b></td>
+        <td>save_dir=./out/single_asset<br><span class="bad">原：写死</span></td>
+        <td class="ok">可调</td><td>CLI --save_dir</td></tr>
+    <tr><td><b>回测</b></td>
+        <td>z_clip=3、ann=252<br><span class="bad">原：写死</span></td>
+        <td class="ok">可调</td><td>回测请求 params</td></tr>
+    <tr><td><b>数据生成</b></td>
+        <td>drift / volatility / start_price / open_noise / hl_noise / volume_mu / volume_sigma<br><span class="bad">原：GBM 参数全写死</span></td>
+        <td class="ok">12 项全部可调</td><td>generate 请求体</td></tr>
+    <tr><td><b>其它方法</b></td>
+        <td>rl_harla / llm_only 的 device=cuda:0、llm_only 的 instruments=csi300<br><span class="bad">原：写死</span></td>
+        <td class="ok">可调</td><td>CLI / 环境变量 AG_DEVICE</td></tr>
+  </table>
+
+  <h2>三、接口与前端改动</h2>
+  <div class="card">
+    <h3>后端（FastAPI）</h3>
+    <ul>
+      <li>新增 <code>web/api/config_store.py</code>：全局配置的读写、持久化、转环境变量。</li>
+      <li>新增 API：<code>GET/POST /api/config</code>、<code>POST /api/config/reset</code>。</li>
+      <li><code>/api/catalog</code> 动态刷新 global_config，避免保存后前端读到旧快照。</li>
+      <li><code>_param_env()</code> 对所有方法统一注入全局配置；<code>_build_command()</code> 全方法补齐 CLI 参数（含修复 rl_harla 的 <code>steps</code>）。</li>
+      <li>evaluate / backtest / data generate 的请求体新增对应变量字段并真实使用。</li>
+      <li>修复 SPA 子路由刷新 404：静态资源挂 <code>/assets</code>，其余路由回退 <code>index.html</code>。</li>
+    </ul>
+    <h3>前端（React + shadcn）</h3>
+    <ul>
+      <li><b>设置页</b>：全局配置从只读改为可编辑（按 int / float / list 类型渲染），带「保存配置 / 恢复默认」。</li>
+      <li><b>因子挖掘页</b>：参数从 14 个增至 22 个，PPO 超参、数据窗口、IC 下界、输出目录全部出现在高级参数。</li>
+      <li><b>表达式实验室</b>：新增 IC 周期、回看天数、数据文件选择。</li>
+      <li><b>数据管理页</b>：示例数据生成改为按 catalog 动态渲染 12 个 GBM 参数。</li>
+      <li><b>回测页</b>：新增数据文件选择；z_clip / ann 等由 catalog 自动渲染可设置。</li>
+    </ul>
+  </div>
+
+  <h2>四、验证结果</h2>
+  <div class="card">
+    <ul>
+      <li><span class="ok">✓</span> Python 编译：全部改动文件 <code>py_compile</code> 通过。</li>
+      <li><span class="ok">✓</span> TypeScript <code>tsc --noEmit</code> 与前端 <code>pnpm build</code> 通过。</li>
+      <li><span class="ok">✓</span> 全局配置：改 <code>MAX_EXPR_LENGTH</code> → <code>/api/config</code> 与 <code>/api/catalog</code> 一致显示新值，落盘持久化，恢复默认正常。</li>
+      <li><span class="ok">✓</span> 真实训练：用自定义 gamma/ent_coef/batch_size/回看天数/IC下界/输出目录跑通单标的训练，因子池正常保存。</li>
+      <li><span class="ok">✓</span> 参数链路零死参：单标的 22 个 catalog 参数与命令 flag 一一对应；GP/DSO 全部参数走 env；rl_harla/llm_only 的 device 与 instruments 打通。</li>
+      <li><span class="ok">✓</span> 端到端 API：evaluate（ic_period=5）、backtest（z_clip=2/ann=365）、data generate（自定义 GBM）均真实返回；所有 SPA 子路由返回 200。</li>
+      <li><span class="ok">✓</span> 前端截图：设置页全局配置可编辑、挖掘页 23 参数徽章、表达式参数行、数据生成参数均正常渲染。</li>
+    </ul>
+  </div>
+
+  <h2>五、改动文件</h2>
+  <div class="card" style="font-size:13px">
+    <code>alphagen/config.py</code> · <code>web/api/config_store.py</code>（新增）· <code>web/api/main.py</code> · <code>web/api/catalog.py</code> · <code>single_asset/train.py</code> · <code>scripts/rl.py</code> · <code>scripts/llm_only.py</code> · <code>web/frontend/src/lib/api.ts</code> · <code>web/frontend/src/pages/{Settings,Mining,Expression,Data,Backtest}.tsx</code> · 本文档与截图。
+  </div>
+
+  <div class="footer">AlphaGen Studio · 全参数前端可配置改造 · 2026-12-13</div>
+</div>
+</body>
+</html>

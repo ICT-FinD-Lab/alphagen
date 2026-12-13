@@ -15,6 +15,8 @@ import { api, type Catalog } from "@/lib/api"
 export default function Backtest() {
   const [catalog, setCatalog] = React.useState<Catalog | null>(null)
   const [expr, setExpr] = React.useState("Sub(Div(Ref($close,20),$close),1)")
+  const [dataFile, setDataFile] = React.useState("")
+  const [dataFiles, setDataFiles] = React.useState<string[]>([])
   const [params, setParams] = React.useState<Record<string, any>>({})
   const [result, setResult] = React.useState<any>(null)
   const [busy, setBusy] = React.useState(false)
@@ -26,6 +28,7 @@ export default function Backtest() {
       c.backtest_params.forEach((x: any) => { p[x.key] = x.default })
       setParams(p)
     }).catch(() => {})
+    api.dataList().then((d) => setDataFiles((d.items || []).map((i: any) => i.name))).catch(() => {})
   }, [])
 
   const data = React.useMemo(() => {
@@ -36,7 +39,7 @@ export default function Backtest() {
 
   async function run() {
     setBusy(true)
-    try { setResult(await api.backtest({ expression: expr, data: "", params })) } finally { setBusy(false) }
+    try { setResult(await api.backtest({ expression: expr, data: dataFile, params })) } finally { setBusy(false) }
   }
 
   const m = result?.metrics
@@ -52,6 +55,16 @@ export default function Backtest() {
             <div>
               <Label className="text-xs">信号表达式（空=默认动量因子）</Label>
               <Textarea className="mt-1.5 min-h-[64px] text-xs" value={expr} onChange={(e) => setExpr(e.target.value)} />
+            </div>
+            <div>
+              <Label className="text-xs">回测数据</Label>
+              <Select value={dataFile || "__demo"} onValueChange={(v) => setDataFile(v === "__demo" ? "" : v)}>
+                <SelectTrigger className="mt-1.5 h-8 text-xs"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="__demo" className="text-xs">示例数据</SelectItem>
+                  {dataFiles.map((f) => <SelectItem key={f} value={f} className="text-xs font-mono">{f}</SelectItem>)}
+                </SelectContent>
+              </Select>
             </div>
             {catalog?.backtest_params.map((p) => (
               <div key={p.key}>

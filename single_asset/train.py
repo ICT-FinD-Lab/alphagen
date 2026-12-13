@@ -85,6 +85,12 @@ def run(
     dropout: float = 0.1,
     pool_type: str = "mse",
     l1_alpha: float = 5e-3,
+    gamma: float = 1.0,
+    ent_coef: float = 0.01,
+    batch_size: int = 128,
+    max_backtrack_days: int = 60,
+    ic_lower_bound: float = 0.0,
+    save_dir: str = "./out/single_asset",
 ):
     """单标的时序因子挖掘。
 
@@ -116,7 +122,7 @@ def run(
     dev = torch.device(device)
     max_future = max(30, target_horizon + 5)
 
-    data_all = load_data(data_path, max_backtrack_days=60, max_future_days=max_future, device=dev)
+    data_all = load_data(data_path, max_backtrack_days=max_backtrack_days, max_future_days=max_future, device=dev)
     dates = data_all.dates
 
     def subset(d0, d1):
@@ -145,14 +151,14 @@ def run(
     pool = pool_cls(
         capacity=pool_capacity,
         calculator=calc_train,
-        ic_lower_bound=None,
+        ic_lower_bound=(ic_lower_bound if ic_lower_bound > 0 else None),
         l1_alpha=l1_alpha,
         device=dev,
     )
     env = AlphaEnv(pool=pool, device=dev, print_expr=True)
 
     ts = datetime.now().strftime("%Y%m%d%H%M%S")
-    save_path = f"./out/single_asset/{ts}"
+    save_path = f"{save_dir.rstrip('/')}/{ts}"
     callback = EvalCallback(save_path, [calc_oos])
 
     # ★ 换脑子：按 policy 名称装配特征提取器（lstm / transformer / decoder）
@@ -163,7 +169,7 @@ def run(
     model = MaskablePPO(
         "MlpPolicy", env,
         policy_kwargs=policy_kwargs,
-        gamma=1.0, ent_coef=0.01, batch_size=128,
+        gamma=gamma, ent_coef=ent_coef, batch_size=batch_size,
         device=dev, verbose=1,
     )
     model.learn(total_timesteps=steps, callback=callback)

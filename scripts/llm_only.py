@@ -2,6 +2,7 @@ from typing import Optional, List
 from logging import Logger
 from datetime import datetime
 import json
+import os
 from itertools import accumulate
 
 import fire
@@ -73,7 +74,9 @@ def run_experiment(
     contextful: bool = False,
     prefix: Optional[str] = None,
     force_remove: bool = False,
-    also_report_history: bool = False
+    also_report_history: bool = False,
+    instruments: str = "csi300",
+    device: str = "",
 ):
     """
     :param pool_size: Maximum alpha pool size
@@ -89,8 +92,7 @@ def run_experiment(
     args = pprint_arguments()
 
     initialize_qlib(f"~/.qlib/qlib_data/cn_data")
-    instruments = "csi300"
-    device = torch.device("cuda:0")
+    device = torch.device(device or os.environ.get("AG_DEVICE", "cuda:0"))
     timestamp = datetime.now().strftime("%Y%m%d%H%M%S")
     prefix = str(prefix) + "-" if prefix is not None else ""
     out_path = f"./out/llm-tests/interaction/{prefix}{timestamp}"

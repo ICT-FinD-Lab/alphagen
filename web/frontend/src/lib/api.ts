@@ -21,13 +21,18 @@ export const api = {
 
   parse: (expression: string) =>
     req("/api/expression/parse", { method: "POST", body: JSON.stringify({ expression }) }),
-  evaluate: (payload: { expression: string; data?: string; target_horizon?: number; train_end?: string }) =>
+  evaluate: (payload: { expression: string; data?: string; target_horizon?: number; train_end?: string; ic_period?: number; max_backtrack_days?: number }) =>
     req("/api/expression/evaluate", { method: "POST", body: JSON.stringify(payload) }),
+
+  getConfig: () => req("/api/config"),
+  setConfig: (config: Record<string, any>) =>
+    req("/api/config", { method: "POST", body: JSON.stringify(config) }),
+  resetConfig: () => req("/api/config/reset", { method: "POST" }),
 
   dataList: () => req("/api/data/list"),
   dataPreview: (name: string, rows = 30) =>
     req(`/api/data/preview?name=${encodeURIComponent(name)}&rows=${rows}`),
-  generateData: (payload: { filename: string; n_days: number; fmt: string; seed: number; start: string }) =>
+  generateData: (payload: Record<string, any>) =>
     req("/api/data/generate", { method: "POST", body: JSON.stringify(payload) }),
   uploadData: async (file: File) => {
     const fd = new FormData()
@@ -61,8 +66,15 @@ export type Catalog = {
   pool_types: { key: string; name: string; desc: string }[]
   methods: MethodDef[]
   backtest_params: ParamDef[]
+  data_gen_params: ParamDef[]
+  evaluate_params: ParamDef[]
   expression_presets: { name: string; expr: string }[]
   project: Record<string, string>
+}
+
+export type GlobalConfigItem = {
+  type: string; default: any; value: any; desc: string; editable: boolean
+  min?: number; max?: number; step?: number
 }
 
 export type ParamDef = {

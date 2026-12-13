@@ -11,6 +11,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
+import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Separator } from "@/components/ui/separator"
 import { cn } from "@/lib/utils"
@@ -27,12 +28,19 @@ export default function Expression() {
   const [catalog, setCatalog] = React.useState<Catalog | null>(null)
   const [expr, setExpr] = React.useState("Sub(Div(Ref($close,20),$close),1)")
   const [horizon, setHorizon] = React.useState(5)
+  const [icPeriod, setIcPeriod] = React.useState(20)
+  const [backtrack, setBacktrack] = React.useState(60)
+  const [dataFile, setDataFile] = React.useState("")
+  const [dataFiles, setDataFiles] = React.useState<string[]>([])
   const [parseState, setParseState] = React.useState<{ ok: boolean; msg: string } | null>(null)
   const [result, setResult] = React.useState<any>(null)
   const [evaluating, setEvaluating] = React.useState(false)
   const [copied, setCopied] = React.useState(false)
 
-  React.useEffect(() => { api.catalog().then(setCatalog).catch(() => {}) }, [])
+  React.useEffect(() => {
+    api.catalog().then(setCatalog).catch(() => {})
+    api.dataList().then((d) => setDataFiles((d.items || []).map((i: any) => i.name))).catch(() => {})
+  }, [])
 
   function insertToken(t: string) {
     setExpr((e) => e + (e.trim() ? " " : "") + t)
@@ -49,7 +57,7 @@ export default function Expression() {
       const v = await api.parse(expr)
       setParseState({ ok: v.ok, msg: v.ok ? `合法：${v.expression}` : v.error })
       if (!v.ok) return
-      const r = await api.evaluate({ expression: expr, target_horizon: horizon })
+      const r = await api.evaluate({ expression: expr, data: dataFile, target_horizon: horizon, ic_period: icPeriod, max_backtrack_days: backtrack })
       setResult(r)
     } finally {
       setEvaluating(false)
@@ -154,11 +162,31 @@ export default function Expression() {
               className="min-h-[90px] text-sm"
               placeholder="例如：Sub(Div(Ref($close,20),$close),1)"
             />
-            <div className="flex flex-wrap items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3 rounded-lg border bg-muted/20 p-2.5">
               <div className="flex items-center gap-2">
-                <Label className="text-xs">预测周期 h</Label>
-                <Input type="number" className="h-8 w-20 text-xs" value={horizon} min={1} max={60} onChange={(e) => setHorizon(parseInt(e.target.value) || 5)} />
+                <Label className="text-xs whitespace-nowrap">预测周期 h</Label>
+                <Input type="number" className="h-8 w-16 text-xs" value={horizon} min={1} max={60} onChange={(e) => setHorizon(parseInt(e.target.value) || 5)} />
               </div>
+              <div className="flex items-center gap-2">
+                <Label className="text-xs whitespace-nowrap">IC 周期</Label>
+                <Input type="number" className="h-8 w-16 text-xs" value={icPeriod} min={1} max={120} onChange={(e) => setIcPeriod(parseInt(e.target.value) || 20)} />
+              </div>
+              <div className="flex items-center gap-2">
+                <Label className="text-xs whitespace-nowrap">回看天数</Label>
+                <Input type="number" className="h-8 w-16 text-xs" value={backtrack} min={20} max={120} onChange={(e) => setBacktrack(parseInt(e.target.value) || 60)} />
+              </div>
+              <div className="flex items-center gap-2">
+                <Label className="text-xs whitespace-nowrap">数据</Label>
+                <Select value={dataFile || "__demo"} onValueChange={(v) => setDataFile(v === "__demo" ? "" : v)}>
+                  <SelectTrigger className="h-8 w-40 text-xs"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__demo" className="text-xs">示例数据</SelectItem>
+                    {dataFiles.map((f) => <SelectItem key={f} value={f} className="text-xs font-mono">{f}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
               <Button variant="outline" size="sm" onClick={validate}><Check className="h-3.5 w-3.5" /> 校验语法</Button>
               <Button size="sm" onClick={evaluate} disabled={evaluating}>
                 {evaluating ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />} 运行评估
@@ -186,7 +214,7 @@ export default function Expression() {
             <Card>
               <CardHeader>
                 <CardTitle className="text-base">滚动 IC 序列</CardTitle>
-                <CardDescription>周期 20 · 共 {result.n_days} 个交易日 · 因子均值 {result.factor_mean}</CardDescription>
+                <CardDescription>周期 {icPeriod} · 共 {result.n_days} 个交易日 · 因子均值 {result.factor_mean}</CardDescription>
               </CardHeader>
               <CardContent className="pl-2">
                 <div className="h-[240px]">

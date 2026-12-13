@@ -29,6 +29,10 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from web.api.catalog import CATALOG  # noqa: E402
+from web.api import config_store  # noqa: E402
+
+# 启动时把已保存的全局配置注入环境变量，使主进程内 import 的 alphagen.config 也读到最新值
+config_store.apply_to_env()
 
 app = FastAPI(title="AlphaGen Studio API", version="1.0.0")
 
@@ -61,6 +65,8 @@ class EvaluateRequest(BaseModel):
     data: str = ""            # 数据文件名(相对 DATA_DIR)或绝对路径；空则用示例数据
     target_horizon: int = 5
     train_end: str = "2023-12-31"
+    ic_period: int = 20       # 滚动 IC / ICIR 周期
+    max_backtrack_days: int = 60
 
 
 class GenerateDataRequest(BaseModel):
@@ -69,6 +75,13 @@ class GenerateDataRequest(BaseModel):
     fmt: str = "csv"          # csv / parquet
     seed: int = 42
     start: str = "2018-01-01"
+    drift: float = 0.0003     # GBM 日漂移
+    volatility: float = 0.015  # GBM 日波动
+    start_price: float = 10.0
+    open_noise: float = 0.004
+    hl_noise: float = 0.006
+    volume_mu: float = 14.0
+    volume_sigma: float = 0.5
 
 
 class TrainRequest(BaseModel):
@@ -172,7 +185,10 @@ def health():
 
 @app.get("/api/catalog")
 def get_catalog():
-    return CATALOG
+    # 全局配置可能被前端在运行时修改，动态刷新以免返回模块加载时的旧快照
+    catalog = dict(CATALOG)
+    catalog["global_config"] = config_store.schema_for_catalog()
+    return catalog
 
 
 @app.get("/api/system/status")
@@ -207,6 +223,28 @@ def system_status():
 
 
 # ===========================================================================
+# 1b. 运行时全局配置（前端 Settings 可编辑并真实生效）
+# ===========================================================================
+@app.get("/api/config")
+def config_get():
+    return {"ok": True, "config": config_store.load_config(), "schema": config_store.SCHEMA}
+
+
+@app.post("/api/config")
+def config_set(payload: Dict[str, Any] = Body(...)):
+    cfg = config_store.save_config(payload)
+    config_store.apply_to_env()  # 立即对主进程后续 import 生效
+    return {"ok": True, "config": cfg, "env": config_store.config_to_env(cfg)}
+
+
+@app.post("/api/config/reset")
+def config_reset():
+    cfg = config_store.reset_config()
+    config_store.apply_to_env()
+    return {"ok": True, "config": cfg, "env": config_store.config_to_env(cfg)}
+
+
+# ===========================================================================
 # 2. 表达式：解析 / 求值
 # ===========================================================================
 @app.post("/api/expression/parse")
@@ -233,7 +271,7 @@ def evaluate_expression(req: EvaluateRequest):
         from alphagen_qlib.stock_data import FeatureType
 
         path = _resolve_data_path(req.data)
-        data_all = load_data(str(path), max_backtrack_days=60,
+        data_all = load_data(str(path), max_backtrack_days=req.max_backtrack_days,
                              max_future_days=max(30, req.target_horizon + 5),
                              device=torch.device("cpu"))
         dates = data_all.dates
@@ -251,8 +289,8 @@ def evaluate_expression(req: EvaluateRequest):
         e = parser.parse(req.expression.strip())
         ic = calc.calc_single_IC_ret(e)
         ric = calc.calc_single_rIC_ret(e)
-        icir = calc.calc_icir(e, period=20)
-        ic_series = calc.calc_ic_series(e, period=20)
+        icir = calc.calc_icir(e, period=req.ic_period)
+        ic_series = calc.calc_ic_series(e, period=req.ic_period)
         vals = calc.evaluate_alpha(e)
 
         #  downsamples IC 序列用于前端画图
@@ -318,12 +356,12 @@ def data_generate(req: GenerateDataRequest):
     np.random.seed(req.seed)
     n = req.n_days
     dates = pd.bdate_range(req.start, periods=n)
-    ret = np.random.normal(0.0003, 0.015, n)
-    close = 10.0 * np.exp(np.cumsum(ret))
-    open_ = close * (1 + np.random.normal(0, 0.004, n))
-    high = np.maximum(open_, close) * (1 + np.abs(np.random.normal(0, 0.006, n)))
-    low = np.minimum(open_, close) * (1 - np.abs(np.random.normal(0, 0.006, n)))
-    volume = np.random.lognormal(14, 0.5, n)
+    ret = np.random.normal(req.drift, req.volatility, n)
+    close = req.start_price * np.exp(np.cumsum(ret))
+    open_ = close * (1 + np.random.normal(0, req.open_noise, n))
+    high = np.maximum(open_, close) * (1 + np.abs(np.random.normal(0, req.hl_noise, n)))
+    low = np.minimum(open_, close) * (1 - np.abs(np.random.normal(0, req.hl_noise, n)))
+    volume = np.random.lognormal(req.volume_mu, req.volume_sigma, n)
     df = pd.DataFrame({
         "date": dates.strftime("%Y-%m-%d"),
         "open": open_, "high": high, "low": low,
@@ -426,7 +464,8 @@ def _param_env(method_key: str, params: Dict[str, Any]) -> Dict[str, str]:
     这两个基线脚本在模块级就初始化 qlib/cuda，无法简单改成 fire CLI 参数，
     因此把前端参数映射为环境变量，由脚本读取，保证前端调节真实生效。
     """
-    env: Dict[str, str] = {}
+    # 所有方法统一注入全局配置（config.py 读取），保证前端 Settings 的设置真实生效
+    env: Dict[str, str] = config_store.config_to_env()
     dev = str(params.get("device", "cpu"))
     if method_key == "gp":
         mapping = {
@@ -452,7 +491,8 @@ def _param_env(method_key: str, params: Dict[str, Any]) -> Dict[str, str]:
             "AG_DSO_CAPACITY": "capacity",
         }
         env.update({ek: str(params[pk]) for ek, pk in mapping.items() if pk in params})
-    if method_key in ("gp", "dso"):
+    # rl_harla / llm_only 脚本内 device 走环境变量覆盖写死的 cuda:0
+    if method_key in ("gp", "dso", "rl_harla", "llm_only"):
         env["AG_DEVICE"] = dev
     return env
 
@@ -468,6 +508,15 @@ def _policy_args(params: Dict[str, Any]) -> List[str]:
         "--dropout", str(params.get("dropout", 0.1)),
         "--pool_type", str(params.get("pool_type", "mse")),
         "--l1_alpha", str(params.get("l1_alpha", 0.005)),
+    ]
+
+
+def _ppo_args(params: Dict[str, Any]) -> List[str]:
+    """PPO 优化器超参，两个 RL 方法共用（原来写死在脚本里）。"""
+    return [
+        "--gamma", str(params.get("gamma", 1.0)),
+        "--ent_coef", str(params.get("ent_coef", 0.01)),
+        "--batch_size", str(int(params.get("batch_size", 128))),
     ]
 
 
@@ -500,8 +549,15 @@ def _build_command(method_key: str, params: Dict[str, Any]) -> List[str]:
                 "--device", str(params.get("device", "cpu")),
                 "--train_end", train_end,
                 "--oos_start", oos_start,
-                "--seed", str(params.get("seed", 0))] + _policy_args(params)
+                "--seed", str(params.get("seed", 0)),
+                "--max_backtrack_days", str(int(params.get("max_backtrack_days", 60))),
+                "--ic_lower_bound", str(params.get("ic_lower_bound", 0.0)),
+                "--save_dir", str(params.get("save_dir", "./out/single_asset")),
+                ] + _policy_args(params) + _ppo_args(params)
     if method_key == "rl_harla":
+        # steps=0 表示按池容量自动选择，此时不传 --steps（脚本内用 None 走自动分支）
+        steps = int(params.get("steps", 0) or 0)
+        steps_args = ["--steps", str(steps)] if steps > 0 else []
         return [py, "-m", "scripts.rl",
                 "--random_seeds", str(params.get("random_seeds", 0)),
                 "--pool_capacity", str(params.get("pool_capacity", 20)),
@@ -510,7 +566,9 @@ def _build_command(method_key: str, params: Dict[str, Any]) -> List[str]:
                 "--alphagpt_init", str(params.get("alphagpt_init", False)).lower(),
                 "--drop_rl_n", str(params.get("drop_rl_n", 10)),
                 "--llm_every_n_steps", str(params.get("llm_every_n_steps", 25000)),
-                "--llm_replace_n", str(params.get("llm_replace_n", 3)),] + _policy_args(params)
+                "--llm_replace_n", str(params.get("llm_replace_n", 3)),
+                "--device", str(params.get("device", "cuda:0")),
+                ] + steps_args + _policy_args(params) + _ppo_args(params)
     if method_key == "llm_only":
         return [py, "-m", "scripts.llm_only",
                 "--pool_size", str(params.get("pool_size", 20)),
@@ -520,7 +578,9 @@ def _build_command(method_key: str, params: Dict[str, Any]) -> List[str]:
                 "--contextful", str(params.get("contextful", False)).lower(),
                 "--force_remove", str(params.get("force_remove", False)).lower(),
                 "--also_report_history", str(params.get("also_report_history", False)).lower(),
-                "--prefix", str(params.get("prefix", "")),]
+                "--prefix", str(params.get("prefix", "")),
+                "--instruments", str(params.get("instruments", "csi300")),
+                "--device", str(params.get("device", "cuda:0")),]
     if method_key == "gp":
         return [py, "gp.py"]
     if method_key == "dso":
@@ -745,9 +805,10 @@ def backtest_run(req: BacktestRequest):
         ret = target.evaluate(data).detach().cpu().numpy().reshape(-1)
         n = min(len(sig), len(ret))
         sig, ret = sig[:n], ret[:n]
-        # 信号→仓位：z-score 截断到 [-3,3]，tanh 映射为 [-1,1]
+        # 信号→仓位：z-score 截断到 [-z_clip,z_clip]，tanh 映射为 [-1,1]
+        z_clip = float(req.params.get("z_clip", 3.0))
         s = (sig - np.nanmean(sig)) / (np.nanstd(sig) + 1e-9)
-        pos = np.tanh(np.clip(s, -3, 3))
+        pos = np.tanh(np.clip(s, -z_clip, z_clip))
         pos = np.nan_to_num(pos)
         ret = np.nan_to_num(ret)
         open_cost = float(req.params.get("open_cost", 0.0015))
@@ -759,7 +820,7 @@ def backtest_run(req: BacktestRequest):
         equity = np.cumprod(1 + strat_ret)
         bench = np.cumprod(1 + ret)
         # 指标
-        ann = 252
+        ann = int(req.params.get("ann", 252))
         sharpe = float(np.mean(strat_ret) / (np.std(strat_ret) + 1e-9) * ann ** 0.5)
         total_return = float(equity[-1] - 1)
         annual_return = float(equity[-1] ** (ann / max(n, 1)) - 1)
@@ -807,7 +868,21 @@ def methods_compare():
 FRONTEND_DIST = Path(__file__).resolve().parents[1] / "frontend" / "dist"
 if FRONTEND_DIST.exists():
     from fastapi.staticfiles import StaticFiles
-    app.mount("/", StaticFiles(directory=str(FRONTEND_DIST), html=True), name="frontend")
+    from fastapi.responses import FileResponse
+
+    # 静态资源（JS/CSS/图片）走 /assets 挂载
+    app.mount("/assets", StaticFiles(directory=str(FRONTEND_DIST / "assets")), name="assets")
+
+    # SPA fallback：所有非 /api 路径都返回 index.html，前端路由自行处理，
+    # 这样 /mining、/settings 等子路由可直接访问或刷新而不 404。
+    @app.get("/{full_path:path}")
+    def spa_fallback(full_path: str):
+        if full_path.startswith("api/"):
+            raise HTTPException(404, "Not Found")
+        index = FRONTEND_DIST / "index.html"
+        if index.exists():
+            return FileResponse(str(index))
+        raise HTTPException(404, "前端未构建，请先执行 pnpm run build")
 
 
 if __name__ == "__main__":

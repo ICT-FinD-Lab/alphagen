@@ -15,6 +15,8 @@
 """
 from typing import Any, Dict, List
 
+from web.api.config_store import schema_for_catalog
+
 # ---------------------------------------------------------------------------
 # 1. 算子全集（含元数 / 类别 / 中文说明）。Operators = config.OPERATORS 默认启用
 # ---------------------------------------------------------------------------
@@ -66,13 +68,8 @@ FEATURES: List[Dict[str, Any]] = [
 DELTA_TIMES = [1, 5, 10, 20, 40]
 CONSTANTS = [-30.0, -10.0, -5.0, -2.0, -1.0, -0.5, -0.01, 0.01, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0]
 
-GLOBAL_CONFIG = {
-    "MAX_EXPR_LENGTH": {"value": 15, "desc": "表达式最大长度", "min": 5, "max": 40, "step": 1},
-    "MAX_EPISODE_LENGTH": {"value": 256, "desc": "单局最大动作数", "min": 64, "max": 512, "step": 32},
-    "DELTA_TIMES": {"value": DELTA_TIMES, "desc": "可选时间窗集合"},
-    "CONSTANTS": {"value": CONSTANTS, "desc": "可选常数集合"},
-    "REWARD_PER_STEP": {"value": 0.0, "desc": "每步基础奖励", "min": -1.0, "max": 1.0, "step": 0.01},
-}
+# 全局配置改为从持久化层动态读取：前端可编辑并真实影响训练子进程
+GLOBAL_CONFIG = schema_for_catalog()
 
 POOL_TYPES = [
     {"key": "MseAlphaPool", "name": "MSE 因子池", "desc": "用组合 IC 的 MSE 作为优化目标（RL 默认）"},
@@ -125,6 +122,45 @@ NETWORK_PARAMS = [
      "desc": "随机失活比例，抑制过拟合；层数=1 时 LSTM 会忽略该值。"},
 ]
 
+# PPO 优化器超参（原来在 train.py / rl.py 中写死，现全部可调）
+PPO_PARAMS = [
+    {"key": "gamma", "label": "折扣因子 gamma", "type": "float",
+     "default": 1.0, "min": 0.5, "max": 1.0, "step": 0.01,
+     "desc": "奖励折扣；因子挖掘通常设 1.0（重视长期 IC）。"},
+    {"key": "ent_coef", "label": "熵正则系数", "type": "float",
+     "default": 0.01, "min": 0.0, "max": 0.1, "step": 0.005,
+     "desc": "越大越鼓励探索；过大动作会趋于随机。"},
+    {"key": "batch_size", "label": "PPO 批大小", "type": "int",
+     "default": 128, "min": 16, "max": 1024, "step": 16,
+     "desc": "每次策略更新的样本批大小。"},
+]
+
+# 训练方法的数据窗口参数（原来写死 max_backtrack_days=60 / ic_lower_bound=None）
+TRAIN_EVAL_PARAMS = [
+    {"key": "max_backtrack_days", "label": "数据回看天数", "type": "int",
+     "default": 60, "min": 20, "max": 120, "step": 5,
+     "desc": "计算滚动因子时额外向前取的天数，避免开头 NaN。"},
+    {"key": "ic_lower_bound", "label": "入池 IC 下界", "type": "float",
+     "default": 0.0, "min": 0.0, "max": 0.5, "step": 0.01,
+     "desc": "因子进入池的最低 IC；0 表示不设下限。"},
+]
+
+# 表达式实验室的评价口径参数（evaluate 端点用，原来写死 period=20）
+EVAL_PARAMS = [
+    {"key": "ic_period", "label": "IC 平滑周期", "type": "int",
+     "default": 20, "min": 1, "max": 120, "step": 1,
+     "desc": "计算 ICIR 与滚动 IC 曲线时的滑动窗口。"},
+    {"key": "max_backtrack_days", "label": "数据回看天数", "type": "int",
+     "default": 60, "min": 20, "max": 120, "step": 5,
+     "desc": "计算滚动因子时额外向前取的天数，避免开头 NaN。"},
+]
+
+# 输出路径
+OUTPUT_PARAMS = [
+    {"key": "save_dir", "label": "输出目录", "type": "str",
+     "default": "./out/single_asset", "desc": "因子池与 checkpoint 保存目录。"},
+]
+
 # ---------------------------------------------------------------------------
 # 2. 训练方法及其全部参数。每个参数:
 #    key,label,type(int/float/bool/str/select),default,description, [options/min/max/step]
@@ -146,7 +182,7 @@ METHODS: List[Dict[str, Any]] = [
             {"key": "train_end", "label": "训练截止日", "type": "str", "default": "2023-12-31", "desc": "按时间切分训练集"},
             {"key": "oos_start", "label": "样本外起始日", "type": "str", "default": "2024-01-01", "desc": "训练/样本外严格时间隔离"},
             {"key": "seed", "label": "随机种子", "type": "int", "default": 0, "min": 0, "max": 99999, "step": 1, "desc": "固定随机性便于复现"},
-        ] + NETWORK_PARAMS + POOL_PARAMS,
+        ] + NETWORK_PARAMS + POOL_PARAMS + PPO_PARAMS + TRAIN_EVAL_PARAMS + OUTPUT_PARAMS,
     },
     {
         "key": "rl_harla",
@@ -165,7 +201,8 @@ METHODS: List[Dict[str, Any]] = [
             {"key": "drop_rl_n", "label": "LLM前淘汰数", "type": "int", "default": 10, "min": 1, "max": 50, "step": 1, "desc": "调用LLM前丢弃最差的N条因子"},
             {"key": "llm_every_n_steps", "label": "LLM调用间隔(步)", "type": "int", "default": 25000, "min": 1000, "max": 200000, "step": 1000, "desc": "每N步调用一次LLM"},
             {"key": "llm_replace_n", "label": "LLM替换因子数", "type": "int", "default": 3, "min": 1, "max": 20, "step": 1, "showWhen": {"use_llm": [True]}, "desc": "每次调用LLM替换的因子条数；仅启用LLM时生效"},
-        ] + NETWORK_PARAMS + POOL_PARAMS,
+            {"key": "device", "label": "计算设备", "type": "select", "default": "cuda:0", "options": ["cuda:0", "cpu", "cuda:1"], "desc": "原脚本写死 cuda:0，现可调；需 Qlib 数据环境"},
+        ] + NETWORK_PARAMS + POOL_PARAMS + PPO_PARAMS,
     },
     {
         "key": "llm_only",
@@ -183,6 +220,8 @@ METHODS: List[Dict[str, Any]] = [
             {"key": "force_remove", "label": "强制淘汰", "type": "bool", "default": False, "desc": "强制移除最旧因子"},
             {"key": "also_report_history", "label": "报告更新历史", "type": "bool", "default": False, "desc": "把因子池更新历史也告诉LLM"},
             {"key": "prefix", "label": "输出目录前缀", "type": "str", "default": "", "desc": "输出目录名前缀，便于区分多次实验；留空则用时间戳"},
+            {"key": "instruments", "label": "股票池", "type": "select", "default": "csi300", "options": ["csi300", "csi500", "csi1000"], "desc": "原脚本写死 csi300，现可调"},
+            {"key": "device", "label": "计算设备", "type": "select", "default": "cuda:0", "options": ["cuda:0", "cpu", "cuda:1"], "desc": "原脚本写死 cuda:0，现可调"},
         ],
     },
     {
@@ -235,7 +274,25 @@ BACKTEST_PARAMS = [
     {"key": "deal", "label": "成交价", "type": "select", "default": "close", "options": ["close", "open", "vwap"], "desc": "成交价格类型"},
     {"key": "open_cost", "label": "买入费率", "type": "float", "default": 0.0015, "min": 0, "max": 0.05, "step": 0.0001, "desc": "开仓成本"},
     {"key": "close_cost", "label": "卖出费率", "type": "float", "default": 0.0015, "min": 0, "max": 0.05, "step": 0.0001, "desc": "平仓成本"},
-    {"key": "min_cost", "label": "最低佣金", "type": "float", "default": 5.0, "min": 0, "max": 100, "step": 1, "desc": "单笔最低手续费"},
+    {"key": "min_cost", "label": "最低佣金", "type": "float", "default": 5.0, "min": 0, "max": 100, "step": 1, "desc": "单笔最低手续费（Qlib 多股票模式；单标的择时未使用）"},
+    {"key": "z_clip", "label": "信号截断", "type": "float", "default": 3.0, "min": 1.0, "max": 6.0, "step": 0.5, "desc": "单标的择时：z-score 截断阈值，再经 tanh 映射为仓位"},
+    {"key": "ann", "label": "年化交易日", "type": "int", "default": 252, "min": 52, "max": 365, "step": 1, "desc": "年化夏普/收益所用交易日数；加密可设 365"},
+]
+
+# 数据生成参数（几何布朗运动，原来写死；现前端可调）
+DATA_GEN_PARAMS = [
+    {"key": "filename", "label": "文件名", "type": "str", "default": "my_data"},
+    {"key": "n_days", "label": "天数", "type": "int", "default": 1200, "min": 100, "max": 10000, "step": 100},
+    {"key": "fmt", "label": "格式", "type": "select", "default": "csv", "options": ["csv", "parquet"]},
+    {"key": "seed", "label": "随机种子", "type": "int", "default": 42, "min": 0, "max": 99999, "step": 1},
+    {"key": "start", "label": "起始日期", "type": "str", "default": "2018-01-01"},
+    {"key": "drift", "label": "日漂移 μ", "type": "float", "default": 0.0003, "min": -0.01, "max": 0.01, "step": 0.0001, "desc": "几何布朗运动日收益率均值"},
+    {"key": "volatility", "label": "日波动 σ", "type": "float", "default": 0.015, "min": 0.001, "max": 0.1, "step": 0.001, "desc": "几何布朗运动日收益率标准差"},
+    {"key": "start_price", "label": "起始价", "type": "float", "default": 10.0, "min": 1, "max": 10000, "step": 1},
+    {"key": "open_noise", "label": "开盘噪声", "type": "float", "default": 0.004, "min": 0, "max": 0.05, "step": 0.001},
+    {"key": "hl_noise", "label": "高低影噪声", "type": "float", "default": 0.006, "min": 0, "max": 0.05, "step": 0.001},
+    {"key": "volume_mu", "label": "成交量对数均值", "type": "float", "default": 14.0, "min": 1, "max": 25, "step": 0.5},
+    {"key": "volume_sigma", "label": "成交量对数标准差", "type": "float", "default": 0.5, "min": 0.05, "max": 2, "step": 0.05},
 ]
 
 # ---------------------------------------------------------------------------
@@ -262,6 +319,8 @@ CATALOG = {
     "policy_options": POLICY_OPTIONS,
     "methods": METHODS,
     "backtest_params": BACKTEST_PARAMS,
+    "data_gen_params": DATA_GEN_PARAMS,
+    "evaluate_params": EVAL_PARAMS,
     "expression_presets": EXPRESSION_PRESETS,
     "project": {
         "name": "AlphaGen Studio",

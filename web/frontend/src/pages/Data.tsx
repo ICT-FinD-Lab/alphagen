@@ -6,18 +6,27 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select"
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table"
-import { api } from "@/lib/api"
+import { api, type Catalog, type ParamDef } from "@/lib/api"
 
 export default function Data() {
   const [items, setItems] = React.useState<any[]>([])
   const [preview, setPreview] = React.useState<any>(null)
   const [previewName, setPreviewName] = React.useState("")
-  const [gen, setGen] = React.useState({ filename: "my_data", n_days: 1200, fmt: "csv", seed: 42, start: "2018-01-01" })
+  const [catalog, setCatalog] = React.useState<Catalog | null>(null)
+  const [gen, setGen] = React.useState<Record<string, any>>({})
   const [busy, setBusy] = React.useState(false)
   const fileRef = React.useRef<HTMLInputElement>(null)
 
   const load = React.useCallback(() => api.dataList().then((d) => setItems(d.items || [])).catch(() => {}), [])
-  React.useEffect(() => { load() }, [load])
+  React.useEffect(() => {
+    load()
+    api.catalog().then((c) => {
+      setCatalog(c)
+      const p: Record<string, any> = {}
+      ;(c.data_gen_params || []).forEach((x: ParamDef) => { p[x.key] = x.default })
+      setGen(p)
+    }).catch(() => {})
+  }, [load])
 
   async function upload(file: File) {
     setBusy(true)
@@ -85,18 +94,25 @@ export default function Data() {
           </CardHeader>
           <CardContent className="space-y-3">
             <div className="grid grid-cols-2 gap-2">
-              <div><Label className="text-xs">文件名</Label><Input className="h-8 text-xs" value={gen.filename} onChange={(e) => setGen({ ...gen, filename: e.target.value })} /></div>
-              <div><Label className="text-xs">天数</Label><Input type="number" className="h-8 text-xs" value={gen.n_days} onChange={(e) => setGen({ ...gen, n_days: parseInt(e.target.value) || 1200 })} /></div>
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <Label className="text-xs">格式</Label>
-                <Select value={gen.fmt} onValueChange={(v) => setGen({ ...gen, fmt: v })}>
-                  <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
-                  <SelectContent><SelectItem value="csv" className="text-xs">CSV</SelectItem><SelectItem value="parquet" className="text-xs">Parquet</SelectItem></SelectContent>
-                </Select>
-              </div>
-              <div><Label className="text-xs">随机种子</Label><Input type="number" className="h-8 text-xs" value={gen.seed} onChange={(e) => setGen({ ...gen, seed: parseInt(e.target.value) || 42 })} /></div>
+              {(catalog?.data_gen_params || []).map((p) => (
+                <div key={p.key} className={["drift", "volatility", "volume_mu", "volume_sigma", "start_price", "open_noise", "hl_noise"].includes(p.key) ? "col-span-2" : ""}>
+                  <Label className="text-xs">{p.label}</Label>
+                  {p.type === "select" ? (
+                    <Select value={String(gen[p.key] ?? p.default)} onValueChange={(v) => setGen({ ...gen, [p.key]: v })}>
+                      <SelectTrigger className="mt-1 h-8 text-xs"><SelectValue /></SelectTrigger>
+                      <SelectContent>{p.options?.map((o) => <SelectItem key={o} value={o} className="text-xs">{o}</SelectItem>)}</SelectContent>
+                    </Select>
+                  ) : (
+                    <Input
+                      type={p.type === "int" || p.type === "float" ? "number" : "text"}
+                      className="mt-1 h-8 text-xs"
+                      value={gen[p.key] ?? p.default}
+                      min={p.min} max={p.max} step={p.step}
+                      onChange={(e) => setGen({ ...gen, [p.key]: p.type === "int" ? parseInt(e.target.value) || 0 : p.type === "float" ? parseFloat(e.target.value) || 0 : e.target.value })}
+                    />
+                  )}
+                </div>
+              ))}
             </div>
             <Button className="w-full" size="sm" onClick={generate} disabled={busy}>
               {busy ? "生成中…" : "生成并保存"}
