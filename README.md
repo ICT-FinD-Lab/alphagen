@@ -136,6 +136,8 @@ alphagen/
 │   ├── test_edge_cases.py     #   ★ 边界专项：inf/NaN/空数据/阈值临界/404/日期越界/缺省参数
 │   ├── test_command_build.py  #   命令构建 + 参数真实消费 + 脚本 flag 接受度
 │   ├── test_api.py            #   FastAPI 端点（上传拦截/校验端点/关键回归）
+│   ├── test_gp_gplearn.py     #   官方 gplearn GP 引擎（树翻译/非法输入/双口径端到端）
+│   ├── test_llm_sdk.py        #   官方 openai SDK（调用路径/base_url/响应解析/空响应拒绝）
 │   └── test_coverage_contract.py # 前后端全覆盖契约（AGENTS.md 第二铁律守护）
 ├── pytest.ini                 # pytest 配置（隔离损坏的第三方插件）
 ├── backtest.py / trade_decision.py  # 基于 Qlib 的横截面回测示例（实验性）
@@ -165,7 +167,7 @@ cd web/frontend && pnpm install && cd ../..
 **安装后先跑测试确认环境健康**（非法数据校验、参数透传、前后端覆盖契约均有自动化守护）：
 
 ```bash
-python -m pytest tests/ -q          # 后端 90 项单元测试（含 23 项边界专项 + 官方 GP 引擎专项）
+python -m pytest tests/ -q          # 后端 94 项单元测试（含 23 项边界专项 + 官方 GP 引擎专项 + 官方 LLM SDK 专项）
 cd web/frontend && pnpm test        # 前端 22 项单元测试（vitest）
 ```
 
@@ -319,7 +321,7 @@ date,instrument,open,high,low,close,volume,vwap
 
 - **挖掘方法共同参数**：`mode`、`min_stocks`（cross 用）、`data`、`target_horizon`、`pool_capacity`、`steps`、`train_end`、`oos_start`、`seed`、`rank_ic` 等（见 `MODE_PARAMS` + `SINGLE_ASSET_CORE`）。
 - **GP 专属参数**：`population_size`、`tournament_size`、`init_depth_min/max`、`p_crossover`、`p_subtree_mutation`、`p_hoist_mutation`、`p_point_mutation`、`p_point_replace`、`parsimony_coefficient`、`feature_windows`（`steps ÷ population_size` = 进化代数）。
-- **LLM 方法**：配置 `--llm_api_base` / `--llm_api_key` / `--llm_model` 走真实 OpenAI 兼容接口（key 通过环境变量 `AG_LLM_API_KEY` 安全注入）；不配置则用内置启发式提案器，无需外网。
+- **LLM 方法**：配置 `--llm_api_base` / `--llm_api_key` / `--llm_model` 走真实 OpenAI 兼容接口，调用使用 **OpenAI 官方 SDK**（`openai==3.68.0` 的 `OpenAI()` client，自带超时/重试/结构化错误；`base_url` 自动兼容带 `/chat/completions` 或 `/v1` 的写法）；key 通过环境变量 `AG_LLM_API_KEY` 安全注入。不配置则用内置启发式提案器，无需外网；API 调用失败也会自动回退启发式。
 - **所有算法的全部参数**都可在 Web 看板「因子挖掘」页设置，由 `web/api/catalog.py` 结构化描述、后端动态生成命令行。
 
 ---
@@ -430,9 +432,11 @@ PYTHONPATH=. python -m single_asset.train --data <数据.csv> \
 - 全部 Python 依赖更新至 Python 3.11 下可用的最新版（查询日期 2026-12-13），详见 `requirements.txt`。
 - 核心 RL 使用 `gymnasium`；`gym==0.26.2` 为部分第三方包的传递依赖，保留以兼容。
 - `gplearn==0.4.3`：GP 主链路的官方符号回归实现，官方最新版已支持 Python 3.11。
+- `openai==3.68.0`：LLM 主链路的官方 SDK（`OpenAI()` client），替代原手写 urllib；兼容任意 OpenAI-compatible 端点。
 - `numpy==2.4.6`：因绝对最新版 2.5.5 要求 Python ≥ 3.12，故锁定 3.11 可用最高版。
 - `lightgbm==4.7.0`：Alpha158 + LightGBM 强基线所需（`python -m pip install lightgbm`）；自带 scipy / narwhals 依赖。
-- 可选 / 遗留依赖（横截面脚本、LLM 旧客户端所需）在 `requirements.txt` 中以注释列出，主链路（单标的 + Web）不需要。
+- **Qlib 依赖已从默认依赖移除**：此前 `qlib==0.0.2.dev20` 实为冒牌包（来自 Q-Engineering，非微软官方），且仅实验性横截面脚本（`backtest.py` / `alphagen_qlib/` / `data_collection/`）引用，主链路 4 算法 + Web 不依赖。如需运行这些实验脚本，请自行安装微软官方 `pyqlib` 并准备 `~/.qlib/qlib_data` 数据。
+- 可选 / 遗留依赖（横截面脚本所需）在 `requirements.txt` 中以注释列出，主链路（单标的 + Web）不需要。
 - 前端依赖版本见 `web/frontend/package.json`，均为各包最新稳定版；构建脚本白名单在 `pnpm-workspace.yaml` 配置。
 - **测试依赖**：后端 `pytest==9.2.0` + `httpx==0.28.1`（FastAPI TestClient）；前端 `vitest` + `jsdom` + `@testing-library/react`（均为 devDependencies）。
 
@@ -510,7 +514,7 @@ PYTHONPATH=. python -m single_asset.train --data <数据.csv> \
 
 | 层面 | 框架 | 运行命令 | 覆盖范围 |
 |---|---|---|---|
-| 后端 | pytest + FastAPI TestClient | `python -m pytest tests/ -q` | 90 项：数据校验全部边界（缺列/非数值/负价格/行数不足/恒定价/标的不足/面板稀疏/日期异常）+ 边界专项 23 项（inf/NaN/空数据/单行/大小写列名/零成交量/MIN_ROWS 与 RECOMMENDED_ROWS 精确阈值/横截面日期阈值/数据容器构造期抛错/404/日期越界回退/缺省参数）、官方 gplearn GP 引擎专项（表达式树翻译/非法输入拒绝/预计算特征/single+cross 端到端）、列名别名归一化、上传 400 拦截且不落盘、校验端点三模式、命令构建与参数真实消费、脚本 flag 接受度、4 算法范围与双口径契约 |
+| 后端 | pytest + FastAPI TestClient | `python -m pytest tests/ -q` | 94 项：数据校验全部边界（缺列/非数值/负价格/行数不足/恒定价/标的不足/面板稀疏/日期异常）+ 边界专项 23 项（inf/NaN/空数据/单行/大小写列名/零成交量/MIN_ROWS 与 RECOMMENDED_ROWS 精确阈值/横截面日期阈值/数据容器构造期抛错/404/日期越界回退/缺省参数）、官方 gplearn GP 引擎专项（表达式树翻译/非法输入拒绝/预计算特征/single+cross 端到端）、官方 openai SDK 专项（SDK 调用路径/base_url 归一化/响应解析/空响应拒绝）、列名别名归一化、上传 400 拦截且不落盘、校验端点三模式、命令构建与参数真实消费、脚本 flag 接受度、4 算法范围与双口径契约 |
 | 前端 | vitest + jsdom + testing-library | `cd web/frontend && pnpm test` | 22 项：API 校验报告结构化错误解析（含上传被拒 report 透传、detail 为纯字符串、非 JSON body、report=null、业务失败 ok:false）、validateData 路径编码、校验报告卡片对非法/合格数据的展示与展开、ModeBlock 单口径边界（无问题/stats 缺失/未知 recommend/超多统计项截断为 8） |
 
 **关键守护点**：

@@ -75,21 +75,28 @@ _LLM_SYSTEM = (
 
 
 def _llm_propose_via_api(pool_exprs: List[str], api_base: str, api_key: str, model: str) -> str:
-    import urllib.request
+    """用 OpenAI 官方 SDK 调用 OpenAI 兼容 /chat/completions 接口。
+
+    相比手写 urllib，官方 SDK 自带超时/重试/结构化错误与类型定义。
+    保持与原实现完全一致的输入输出契约，便于测试与回退。
+    """
+    from openai import OpenAI
+
     prompt = _LLM_SYSTEM + "\nCurrent good factors:\n" + "\n".join(pool_exprs[:5])
-    data = json.dumps({
-        "model": model,
-        "messages": [{"role": "user", "content": prompt}],
-        "temperature": 0.8,
-        "max_tokens": 128,
-    }).encode()
-    req = urllib.request.Request(
-        api_base.rstrip("/") + "/chat/completions", data=data,
-        headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"},
+    # base_url 约定为形如 https://host/v1；SDK 自动拼接 /chat/completions。
+    # 兼容用户填入完整 .../chat/completions 或缺少 /v1 的写法。
+    base = api_base.rstrip("/")
+    if base.endswith("/chat/completions"):
+        base = base[: -len("/chat/completions")].rstrip("/")
+
+    client = OpenAI(api_key=api_key, base_url=base, timeout=30.0, max_retries=1)
+    resp = client.chat.completions.create(
+        model=model,
+        messages=[{"role": "user", "content": prompt}],
+        temperature=0.8,
+        max_tokens=128,
     )
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        body = json.loads(resp.read().decode())
-    txt = body["choices"][0]["message"]["content"].strip()
+    txt = (resp.choices[0].message.content or "").strip()
     for line in txt.splitlines():
         line = line.strip().strip("`").strip()
         if line:

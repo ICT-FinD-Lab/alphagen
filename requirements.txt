@@ -8,7 +8,10 @@ gym==0.26.2
 matplotlib==3.11.2
 numpy==2.4.6
 pandas==3.1.2
-qlib==0.0.2.dev20
+# 注：实验性横截面脚本（backtest.py / alphagen_qlib / data_collection）需要微软官方
+#     pyqlib，非此前的冒牌 qlib==0.0.2.dev20（该包来自 Q-Engineering，非微软）。
+#     主链路（4 算法 + Web）不依赖 Qlib，故不纳入默认依赖；如需跑实验脚本请自行
+#     pip install pyqlib 并准备 ~/.qlib/qlib_data 数据。
 sb3_contrib==2.9.2
 stable_baselines3==2.9.2
 torch==2.15.0
