@@ -20,6 +20,7 @@ const STATUS_MAP: Record<string, { label: string; variant: any }> = {
   queued: { label: "排队中", variant: "warning" },
   failed: { label: "失败", variant: "destructive" },
   stopped: { label: "已停止", variant: "secondary" },
+  interrupted: { label: "已中断", variant: "secondary" },
 }
 
 function KpiCard({ title, value, delta, trend, icon: Icon, color }: any) {

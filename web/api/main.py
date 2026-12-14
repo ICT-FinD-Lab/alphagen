@@ -467,6 +467,12 @@ def _restore_tasks():
     for p in TASKS_DIR.glob("*.json"):
         try:
             d = json.loads(p.read_text())
+            # 服务重启后，上次仍在 running/queued 的任务其子进程已随旧进程消亡。
+            # 若不处理会变成"僵尸任务"：前端永远轮询 running，且 pid 已失效无法 stop。
+            if d.get("status") in ("running", "queued"):
+                d["status"] = "interrupted"
+                d["error"] = "服务重启导致任务中断，请重新发起训练"
+                d["finished_at"] = d.get("finished_at") or datetime.now().isoformat()
             TASKS[d["id"]] = d
         except Exception:
             pass
@@ -707,8 +713,13 @@ def _run_task(task_id: str, cmd: List[str], env_overrides: Dict[str, str] = None
                             task["progress"] = min(100, round(int(a) / int(b) * 100, 1))
         rc = proc.wait()
         task["returncode"] = rc
-        task["status"] = "done" if rc == 0 else "failed"
-        if rc != 0:
+        # 竞态防护：train_stop 可能已把状态置为 stopped 并设 stop_requested。
+        # 子进程收到 SIGTERM 后 wait() 返回，此处不得再用 rc 覆盖 stopped。
+        if task.get("stop_requested"):
+            task["status"] = "stopped"
+        else:
+            task["status"] = "done" if rc == 0 else "failed"
+        if rc != 0 and not task.get("stop_requested"):
             # 从尾部往前找真正的异常行（Traceback 最后一行通常是 "SomeError: message"），
             # 避免只拿到 "exit code 1" 这类无诊断价值的信息
             err_line = f"exit code {rc}"
@@ -776,10 +787,14 @@ def train_stop(task_id: str):
         raise HTTPException(404, "任务不存在")
     pid = task.get("pid")
     if pid and task["status"] == "running":
+        # 先置标志：即使 kill 竞态失败或子进程刚好退出，_run_task 也不会用 rc 覆盖 stopped。
+        task["stop_requested"] = True
+        task["status"] = "stopped"
+        task["finished_at"] = datetime.now().isoformat()
         try:
             os.kill(pid, 15)
-            task["status"] = "stopped"
-            task["finished_at"] = datetime.now().isoformat()
+        except ProcessLookupError:
+            pass  # 进程已自然退出，状态仍为 stopped，符合用户意图
         except Exception as ex:
             raise HTTPException(400, f"停止失败: {ex}")
     return {"ok": True, "status": task["status"]}
