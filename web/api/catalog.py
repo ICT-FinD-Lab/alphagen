@@ -80,8 +80,8 @@ POOL_TYPES = [
 # 策略网络选项（"换脑子"）：lstm / transformer / decoder
 POLICY_OPTIONS = [
     {"value": "lstm", "label": "LSTM（默认，快而稳）"},
-    {"value": "transformer", "label": "Transformer 编码器（注意力，表达力强）"},
-    {"value": "decoder", "label": "Transformer 解码器式（可对比实验）"},
+    {"value": "transformer", "label": "Transformer 编码器（注意力，已专项提速）"},
+    {"value": "decoder", "label": "Transformer 解码器式（已专项提速，可对比实验）"},
 ]
 
 # 两个 RL 方法共用的因子池参数（原来 MeanStdAlphaPool 是死代码，现可选）
@@ -121,6 +121,12 @@ NETWORK_PARAMS = [
     {"key": "dropout", "label": "Dropout", "type": "float",
      "default": 0.1, "min": 0, "max": 0.5, "step": 0.05,
      "desc": "随机失活比例，抑制过拟合；层数=1 时 LSTM 会忽略该值。"},
+    {"key": "pool_mode", "label": "序列池化模式", "type": "select",
+     "default": "masked", "options": ["masked", "mean"],
+     "option_labels": {"masked": "Masked（默认，只对有效token池化+裁剪提速）",
+                       "mean": "Mean（旧行为，A/B 对比用）"},
+     "showWhen": {"policy": ["transformer", "decoder"]},
+     "desc": "仅 transformer/decoder：masked 只对非 padding 位置求平均，修复 padding 稀释信号并配合序列裁剪提速；mean 保留旧行为供对比。"},
 ]
 
 # PPO 优化器超参（原来在 train.py / rl.py 中写死，现全部可调）
@@ -238,7 +244,7 @@ METHODS: List[Dict[str, Any]] = [
         "name": "强化学习 RL (推荐)",
         "tag": "single_asset",
         "color": "#2563eb",
-        "desc": "MaskablePPO 交互式构造因子，支持换脑子(LSTM/Transformer/Decoder)。single=单标的时序IC；cross=long 面板横截面IC。无需 Qlib。",
+        "desc": "MaskablePPO 交互式构造因子，支持换脑子(LSTM/Transformer/Decoder)。Transformer/Decoder 已做 padding 裁剪+masked 池化专项提速。single=单标的时序IC；cross=long 面板横截面IC。无需 Qlib。",
         "entry": "single_asset.train.run",
         "params": MODE_PARAMS + [
             {"key": "data", "label": "数据文件", "type": "datafile", "default": "", "required": True, "desc": "single=CSV/Parquet/Feather(OHLCV)；cross=long 面板 CSV(date,instrument,open,high,low,close,volume)"},

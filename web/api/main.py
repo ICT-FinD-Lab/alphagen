@@ -537,6 +537,7 @@ def _policy_args(params: Dict[str, Any]) -> List[str]:
         "--n_head", str(params.get("n_head", 4)),
         "--d_ffn", str(params.get("d_ffn", 256)),
         "--dropout", str(params.get("dropout", 0.1)),
+        "--pool_mode", str(params.get("pool_mode", "masked")),
         "--pool_type", str(params.get("pool_type", "mse")),
         "--l1_alpha", str(params.get("l1_alpha", 0.005)),
     ]

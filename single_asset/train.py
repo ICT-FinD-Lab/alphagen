@@ -89,6 +89,7 @@ def run(
     n_head: int = 4,
     d_ffn: int = 256,
     dropout: float = 0.1,
+    pool_mode: str = "masked",
     pool_type: str = "mse",
     l1_alpha: float = 5e-3,
     gamma: float = 1.0,
@@ -121,6 +122,9 @@ def run(
         三者都来自 alphagen.rl.policy，仅结构不同，动作屏蔽/因子池/PPO 完全复用。
     n_layers / d_model / n_head / d_ffn / dropout :
         网络超参。n_head、d_ffn 仅 transformer/decoder 使用；d_model 需被 n_head 整除。
+    pool_mode : str
+        仅 transformer/decoder 使用的序列池化模式："masked"(默认)只对有效 token 求
+        平均，修复 padding 稀释信号并配合 padding 裁剪提速；"mean" 保留旧行为供 A/B。
     torch_threads : int
         PyTorch intra-op 线程上限（默认 4）。RL 的小批量 backward + 单条前向
         不适合用满所有核；实测 4 线程比默认 5 线程快约 15%，比 8 线程快近 3 倍。
@@ -200,7 +204,7 @@ def run(
     # ★ 换脑子：按 policy 名称装配特征提取器（lstm / transformer / decoder）
     policy_kwargs = build_features_extractor(
         policy=policy_key, device=dev, n_layers=n_layers, d_model=d_model,
-        n_head=n_head, d_ffn=d_ffn, dropout=dropout,
+        n_head=n_head, d_ffn=d_ffn, dropout=dropout, pool_mode=pool_mode,
     )
     model = MaskablePPO(
         "MlpPolicy", env,

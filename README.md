@@ -140,6 +140,7 @@ alphagen/
 │   ├── test_rl_threads.py     #   RL 线程治理（CPU 核数决策/上限/幂等）
 │   ├── test_rl_action_mask_cache.py # 动作掩码缓存（同状态命中/变状态失效/校验只算一次）
 │   ├── test_rl_save_freq.py   #   RL 模型保存频率（save_freq + 因子池 JSON 始终写）
+│   ├── test_rl_transformer_perf.py # Transformer 专项提速（padding 裁剪等价 + masked 池化正确性 + 工厂装配）
 │   └── test_coverage_contract.py # 前后端全覆盖契约（AGENTS.md 第二铁律守护）
 ├── pytest.ini                 # pytest 配置（隔离损坏的第三方插件）
 ├── requirements.txt           # Python 依赖（精简后仅主链路所需，Python 3.11 可用最新版）
@@ -168,7 +169,7 @@ cd web/frontend && pnpm install && cd ../..
 **安装后先跑测试确认环境健康**（非法数据校验、参数透传、前后端覆盖契约均有自动化守护）：
 
 ```bash
-python -m pytest tests/ -q          # 后端 128 项单元测试（含边界专项 + 官方 GP/LLM/IC/scipy/pandera/Alpha158 契约 + 性能优化等价性 + RL 性能专项）
+python -m pytest tests/ -q          # 后端 139 项单元测试（含边界专项 + 官方 GP/LLM/IC/scipy/pandera/Alpha158 契约 + 性能优化等价性 + RL 性能专项 + Transformer 专项提速）
 cd web/frontend && pnpm test        # 前端 22 项单元测试（vitest）
 ```
 
@@ -334,16 +335,37 @@ RL 方法支持替换 PPO 的**特征提取网络**（俗称「换脑子」）�
 | policy | 结构 | 特点 | 可调参数 |
 |---|---|---|---|
 | `lstm`（默认） | LSTM 循环网络 | 参数少、训练快，内置时序归纳偏置 | `n_layers`、`d_model`、`dropout` |
-| `transformer` | Transformer 编码器 | 自注意力捕捉长程依赖，表达力强但更吃数据 | `n_layers`、`d_model`、`n_head`、`d_ffn`、`dropout` |
-| `decoder` | Transformer 解码器式编码器 | 另一种注意力结构，可做对比实验 | 同上 |
+| `transformer` | Transformer 编码器 | 自注意力捕捉长程依赖；**已做 padding 裁剪 + masked 池化专项提速** | `n_layers`、`d_model`、`n_head`、`d_ffn`、`dropout`、`pool_mode` |
+| `decoder` | Transformer 解码器式编码器 | 另一种注意力结构，可对比实验；**同样享受裁剪 + masked 提速** | 同上 |
+
+### Transformer 专项提速（与 LSTM 优化路径不同）
+
+注意力网络此前有两个**特有**瓶颈，LSTM 优化未覆盖：
+
+1. **padding 未裁剪**：旧实现对满 16 个 token 做 O(seq²) 自注意力，而 RL 早期表达式常仅 1~3 个 token，绝大多数是无效 padding。现裁剪到 batch 内真实最长序列，**已证明不改变任何有效 token 的输出（误差 < 1e-6）**。
+2. **mean 池化污染**：旧 `res.mean(dim=1)` 把 padding 位置的非零表示算入池化，稀释真实信号（实测 masked 与旧 mean 差异达 1.3）。新增 `pool_mode`：
+   - `masked`（默认）：只对非 padding 位置求平均，修复正确性缺陷并配合裁剪提速；
+   - `mean`：保留旧行为供 A/B 对比。
+
+实测前向耗时（CPU，240 步真实训练链路已验证跑通）：
+
+| batch | 表达式长度 | 优化前 | 优化后 | 提速 |
+|---|---|---|---|---|
+| 128 | 2 | 10.68 ms | 2.49 ms | **4.30×** |
+| 128 | 5 | 12.13 ms | 5.95 ms | **2.04×** |
+| 32 | 2 | 2.43 ms | 1.10 ms | **2.21×** |
+
+> batch=1（rollout 单条前向）受 Python 调度主导基本持平；满长度（16 token）masked 模式约 5% 开销，是正确性修复的合理代价。表达式随挖掘推进会变长，故早期训练收益最明显。
 
 ```bash
 PYTHONPATH=. python -m single_asset.train --data <数据.csv> \
-    --policy transformer --d_model 128 --n_head 4 --d_ffn 256 --steps 100000
+    --policy transformer --d_model 128 --n_head 4 --d_ffn 256 \
+    --pool_mode masked --steps 100000
 ```
 
 > 约束：选 `transformer` / `decoder` 时，`d_model` 必须能被 `n_head` 整除（多头注意力要求），否则会直接报错提示。
-> 实现：`alphagen/rl/policy.py` 的 `build_features_extractor()` 工厂 + `POLICY_NETWORKS` 注册表。
+> 实现：`alphagen/rl/policy.py` 的 `build_features_extractor()` 工厂 + `POLICY_NETWORKS` 注册表 + `_pool_valid()` 池化。
+> 单测：`tests/test_rl_transformer_perf.py`（裁剪等价性 + masked 正确性 + 工厂装配 + 边界）守护"优化不牺牲正确性"。
 
 ---
 
@@ -533,7 +555,7 @@ PYTHONPATH=. python -m single_asset.train --data <数据.csv> \
 
 | 层面 | 框架 | 运行命令 | 覆盖范围 |
 |---|---|---|---|
-| 后端 | pytest + FastAPI TestClient | `python -m pytest tests/ -q` | 128 项：数据校验全部边界（缺列/非数值/负价格/行数不足/恒定价/标的不足/面板稀疏/日期异常）+ 边界专项 23 项（inf/NaN/空数据/单行/大小写列名/零成交量/MIN_ROWS 与 RECOMMENDED_ROWS 精确阈值/横截面日期阈值/数据容器构造期抛错/404/日期越界回退/缺省参数）、官方 gplearn GP 引擎专项（表达式树翻译/非法输入拒绝/预计算特征/single+cross 端到端）、官方 openai SDK 专项（SDK 调用路径/base_url 归一化/响应解析/空响应拒绝）、性能优化等价性 4 项（坐标下降全局最优 + 向量化秩次与 scipy 逐元素一致）、RL 性能专项 12 项（线程数决策/幂等 + 动作掩码缓存正确性 + save_freq 保存频率）、列名别名归一化、上传 400 拦截且不落盘、校验端点三模式、命令构建与参数真实消费、脚本 flag 接受度、4 算法范围与双口径契约 |
+| 后端 | pytest + FastAPI TestClient | `python -m pytest tests/ -q` | 139 项：数据校验全部边界（缺列/非数值/负价格/行数不足/恒定价/标的不足/面板稀疏/日期异常）+ 边界专项 23 项（inf/NaN/空数据/单行/大小写列名/零成交量/MIN_ROWS 与 RECOMMENDED_ROWS 精确阈值/横截面日期阈值/数据容器构造期抛错/404/日期越界回退/缺省参数）、官方 gplearn GP 引擎专项（表达式树翻译/非法输入拒绝/预计算特征/single+cross 端到端）、官方 openai SDK 专项（SDK 调用路径/base_url 归一化/响应解析/空响应拒绝）、性能优化等价性 4 项（坐标下降全局最优 + 向量化秩次与 scipy 逐元素一致）、RL 性能专项 12 项（线程数决策/幂等 + 动作掩码缓存正确性 + save_freq 保存频率）、Transformer 专项 11 项（padding 裁剪逐元素等价 + masked 池化忽略 padding + 两模式输出差异 + 工厂装配 pool_mode + 全 padding/满长边界）、列名别名归一化、上传 400 拦截且不落盘、校验端点三模式、命令构建与参数真实消费、脚本 flag 接受度、4 算法范围与双口径契约 |
 | 前端 | vitest + jsdom + testing-library | `cd web/frontend && pnpm test` | 22 项：API 校验报告结构化错误解析（含上传被拒 report 透传、detail 为纯字符串、非 JSON body、report=null、业务失败 ok:false）、validateData 路径编码、校验报告卡片对非法/合格数据的展示与展开、ModeBlock 单口径边界（无问题/stats 缺失/未知 recommend/超多统计项截断为 8） |
 
 **关键守护点**：
@@ -571,11 +593,20 @@ PYTHONPATH=. python -m single_asset.train --data <数据.csv> \
 - **(b) 动作掩码缓存**：`_valid_action_types()` 是表达式 builder 状态的纯函数，但 SB3 每步调用两次（`step` 返回 + `predict` 前）。在 `AlphaEnvCore` 缓存结果，仅在 `reset`/`add_token` 时失效，实测直测 20 步内 41 次调用中 26 次命中缓存（计算量减半以上）。
 - **(c) 模型保存频率可配置**：`EvalCallback` 原本每个 rollout 都 `model.save`（含优化器状态，4~6ms/次），新增 `save_freq` 控制完整模型保存间隔；轻量因子池 JSON 仍每个 rollout 都写，保留完整快照。
 
-### 17.4 评估后未采纳的优化（诚实记录）
+### 17.4 Transformer 策略网络专项提速（短序列 2~4×）
+
+17.3 的优化针对默认 LSTM 与挖掘引擎；注意力网络（`transformer`/`decoder`）有**两个特有瓶颈**未被覆盖，单独处理：
+
+- **(a) padding 裁剪**：旧实现对满 16 个 token 做 O(seq²) 自注意力，而 RL 早期表达式常仅 1~3 个 token。现裁剪到 batch 内真实最长序列；严格证明裁剪不改变任何有效 token 的 encoder 输出（误差 < 1e-6）。前向实测 batch=128/表达式长2 从 **10.68ms → 2.49ms（4.30×）**，长5 从 12.13ms → 5.95ms（2.04×）。
+- **(b) masked 池化（正确性修复）**：旧 `res.mean(dim=1)` 把 padding 位置的非零表示算入，稀释真实信号（与 masked 差异达 1.3）。新增 `pool_mode`：`masked`（默认）只对有效位置求平均，`mean` 保留旧行为供 A/B。
+- 实现于 `policy.py` 的 `_pool_valid()` + 两个注意力网络 forward；Web catalog 暴露 `pool_mode`（仅 transformer/decoder 显示），`_policy_args` 透传 `--pool_mode`。240 步真实训练链路（CPU）验证跑通。
+
+### 17.5 评估后未采纳的优化（诚实记录）
 
 - **表达式求值缓存**：单次 `evaluate_alpha` 仅约 0.15ms，收益远低于状态失效风险，不引入。
-- **策略网络 forward 轻量化**：拆解实测 `beg/cat/long` 仅占 1.6%、`emb+pos` 占 4%，**94% 是 `torch.lstm` 的 C++ kernel**——Python 层微优化无价值且会改变数值语义，不碰。
+- **策略网络 forward 轻量化（LSTM）**：拆解实测 `beg/cat/long` 仅占 1.6%、`emb+pos` 占 4%，**94% 是 `torch.lstm` 的 C++ kernel**——Python 层微优化无价值且会改变数值语义，不碰。（Transformer 不同，见 17.4。）
 - **`torch.compile`**：本次 2048 步短任务首次编译约 16s，稳态单条前向 251us 反而慢于 eager（221us，LSTM 是 memory-bound，inductor 无收益），不接入。
+- **nested tensor 快速路径（Transformer）**：把 leaky_relu 换成字符串 `relu` 可启用 `nn.TransformerEncoder` 的 nested tensor，但实测反而更慢（4.44ms vs 4.21ms）且改变激活函数数值语义，不采纳；保留告警。
 - **import 冷启动**：`torch._dynamo/inductor` 首次 import 约 1.7s 是一次性成本，多轮训练摊薄；Web 以子进程训练，每次调用独立进程无法跨训练摊薄，但相对训练本身占比小。
 
-**正确性守护**：`test_perf_optimizations.py`（4 项，坐标下降最优性 / 退化矩阵 / 秩次与 scipy 逐元素一致 / Spearman 范围）+ `test_rl_threads.py`（5 项）+ `test_rl_action_mask_cache.py`（4 项）+ `test_rl_save_freq.py`（3 项）。所有优化均不改变对外 IC 契约与动作合法性，端到端 GP（300 步 0.96s）/ LLM（60 步 0.39s）/ RL 结果正常。
+**正确性守护**：`test_perf_optimizations.py`（4 项，坐标下降最优性 / 退化矩阵 / 秩次与 scipy 逐元素一致 / Spearman 范围）+ `test_rl_threads.py`（5 项）+ `test_rl_action_mask_cache.py`（4 项）+ `test_rl_save_freq.py`（3 项）+ `test_rl_transformer_perf.py`（11 项，padding 裁剪逐元素等价 / masked 忽略 padding / 两模式差异 / 工厂装配 / 全 padding 与满长边界）。所有优化均不改变对外 IC 契约与动作合法性，端到端 GP（300 步 0.96s）/ LLM（60 步 0.39s）/ Transformer RL（240 步）结果正常。
