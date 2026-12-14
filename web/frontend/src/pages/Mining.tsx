@@ -113,7 +113,7 @@ export default function Mining() {
         <Card>
           <CardHeader>
             <CardTitle className="text-base">选择挖掘方法</CardTitle>
-            <CardDescription>全部 5 种方法均支持单标的挖掘（CSV/Parquet + 时序 IC，无需 Qlib）</CardDescription>
+            <CardDescription>全部 4 种算法均支持单标的 + 横截面双口径挖掘（CSV/Parquet，无需 Qlib）</CardDescription>
           </CardHeader>
           <CardContent>
             <Tabs value={methodKey} onValueChange={selectMethod}>

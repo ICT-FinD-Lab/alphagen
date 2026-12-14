@@ -20,11 +20,8 @@ from web.api.catalog import CATALOG
 # 各方法命令实际归属的脚本模块
 MODULE_MAP = {
     "single_asset_rl": "single_asset.train",
-    "rl_harla": "single_asset.all_methods",
     "llm_only": "single_asset.all_methods",
     "gp": "single_asset.all_methods",
-    "dso": "single_asset.all_methods",
-    "alpha158": "single_asset.alpha158",
     "alpha158_lgbm": "single_asset.alpha158_lgbm",
 }
 
@@ -90,12 +87,32 @@ def test_rank_ic_flag_is_conditional():
     assert "--rank_ic" not in M._build_command("single_asset_rl", params)
 
 
-def test_alpha158_single_vs_cross_branch():
+def test_all_methods_dual_mode():
+    """守护：4 种算法都支持 --mode single|cross 双口径。"""
+    for method in MODULE_MAP:
+        params = _full_params()
+        params.update(mode="single")
+        single = M._build_command(method, params)
+        params.update(mode="cross")
+        cross = M._build_command(method, params)
+        assert "--mode" in single and "single" in single
+        assert "--mode" in cross and "cross" in cross
+
+
+def test_gp_official_flags():
+    """守护：官方 gplearn GP 的关键参数真实透传。"""
     params = _full_params()
-    params.update(mode="single")
-    single = M._build_command("alpha158", params)
-    params.update(mode="cross")
-    cross = M._build_command("alpha158", params)
-    # single 分支有 pool_capacity，cross 分支有 min_stocks/top_k
-    assert "--pool_capacity" in single and "--top_k" not in single
-    assert "--min_stocks" in cross and "--top_k" in cross
+    cmd = M._build_command("gp", params)
+    for flag in ("--population_size", "--tournament_size", "--feature_windows",
+                 "--p_crossover", "--parsimony_coefficient"):
+        assert flag in cmd, f"GP 缺少官方引擎参数 {flag}"
+    # 移除的自研参数不应再出现
+    assert "--mutual_ic_thres" not in cmd
+
+
+def test_removed_methods_rejected():
+    """守护：DSO / HARLA / 独立 Alpha158 已移除。"""
+    from fastapi import HTTPException
+    for dead in ("dso", "rl_harla", "alpha158"):
+        with pytest.raises(HTTPException):
+            M._build_command(dead, {})

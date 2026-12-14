@@ -7,12 +7,9 @@ import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@
 import { api } from "@/lib/api"
 
 const METHOD_META: Record<string, { full: string; desc: string; pros: string; cons: string }> = {
-  rl: { full: "AlphaGen (RL)", desc: "强化学习逐 token 构建表达式，按因子池组合表现给奖励", pros: "目标端到端、发现互补因子", cons: "需大量训练步数" },
-  llm: { full: "HARLA (RL+LLM)", desc: "RL 与大模型交替迭代，LLM 改写因子", pros: "引入先验知识、样本效率高", cons: "依赖大模型 API，慢" },
-  gp: { full: "遗传规划 GP", desc: "用 gplearn 做符号回归式搜索", pros: "实现简单、可并行", cons: "易早熟、表达式冗长" },
-  dso: { full: "深度符号回归 DSO", desc: "用策略网络采样并优化表达式", pros: "兼顾深度与多样性", cons: "训练复杂、依赖多" },
-  single_asset: { full: "单标的 RL", desc: "本项目新增适配层，时序 IC 评价，面向单标的", pros: "适配股/期/ETF/加密", cons: "需自行准备连续数据" },
-  alpha158: { full: "Alpha158 基线", desc: "Qlib 经典手工因子集（158 个价量因子），非挖掘算法，直接计算作对比", pros: "权威基线、横截面+单标的双口径", cons: "固定因子集，无法发现新公式" },
+  single_asset: { full: "强化学习 RL (PPO)", desc: "MaskablePPO 逐 token 构建表达式，按因子池组合表现给奖励，支持换脑子(LSTM/Transformer)", pros: "目标端到端、发现互补因子", cons: "需大量训练步数" },
+  gp: { full: "遗传规划 GP (官方 gplearn)", desc: "官方 SymbolicRegressor 做符号回归：预计算时序特征→进化(pearson=IC)→表达式树翻译入池", pros: "官方实现、无需自研循环", cons: "窗口预计算固定、表达式可能冗长" },
+  llm: { full: "纯 LLM 迭代", desc: "大模型迭代生成/改写因子；无 API key 时用内置启发式提案器", pros: "引入先验知识、无需外网也能跑", cons: "真实 API 慢、无 key 时表达力有限" },
   alpha158_lgbm: { full: "Alpha158 + LightGBM ★基线", desc: "158 个手工因子作特征训练 LightGBM 预测未来收益，是你需要超越的强对手", pros: "监督学习、样本外 IC 与挖掘同口径可直接比", cons: "固定因子集，非符号挖掘；训练集易过拟合" },
 }
 

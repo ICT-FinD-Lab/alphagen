@@ -1,20 +1,19 @@
 """
-统一单标的因子挖掘入口：所有方法共用一套数据/时序IC/因子池。
+统一单标的/横截面因子挖掘入口（精简版）。
+
+本项目只保留 4 种挖掘算法：
+    RL                : MaskablePPO 交互式构造（single_asset.train，最优化路径）
+    GP                : 官方 gplearn SymbolicRegressor 符号回归（本文件 --method gp）
+    LLM               : LLM 迭代生成/改写（本文件 --method llm，无 key 用内置启发式）
+    Alpha158+LightGBM : 强监督基线（single_asset.alpha158_lgbm）
+
+本文件承载其中 GP 与 LLM 两种（RL / Alpha158+LGBM 各有独立入口）。
+四者共用一套数据/IC/因子池基础设施：SharedContext.evaluate() -> pool.try_new_expr()。
+每种都支持 single=单标的时序IC / cross=横截面面板IC 双口径。
 
 用法：
     python -m single_asset.all_methods --method gp  --data demo.csv --steps 2000
-    python -m single_asset.all_methods --method dso --data demo.csv --steps 2000
     python -m single_asset.all_methods --method llm --data demo.csv --steps 2000
-    python -m single_asset.all_methods --method harla --data demo.csv --steps 2000
-
-方法说明：
-    gp    遗传规划：种群 + 锦标赛选择 + 交叉 + 变异
-    dso   深度符号回归：优先队列贪心束搜索（逐步扩展表达式树）
-    llm   纯 LLM 迭代：有 API key 走 OpenAI 兼容接口，否则用内置启发式提案器
-    harla RL+LLM：随机策略探索 + 周期性"改写最差因子"
-    （single_asset_rl 仍用 single_asset.train 的 MaskablePPO，最优化路径）
-
-评价与入池对所有人完全一致：SharedContext.evaluate() -> pool.try_new_expr()。
 """
 from __future__ import annotations
 
@@ -24,91 +23,44 @@ import os
 import time
 from typing import List
 
-from single_asset.engine import (
-    SharedContext, random_expression, mutate_expression, crossover_expression,
-)
+from single_asset.engine import SharedContext, random_expression, mutate_expression
 
 
 # ---------------------------------------------------------------------------
-# GP：遗传规划
+# GP：官方 gplearn（替代原自研种群/选择/交叉/变异循环）
 # ---------------------------------------------------------------------------
 def run_gp(ctx: SharedContext, steps: int, population_size: int,
            init_depth_min: int, init_depth_max: int,
-           p_crossover: float, p_subtree_mutation: float, seed: int) -> dict:
-    rng = ctx.rng
-    pop: List = [
-        random_expression(rng, rng.randint(init_depth_min, init_depth_max))
-        for _ in range(population_size)
-    ]
-    # 适应度 = 单因子时序 IC 的绝对值（方向可由池内权重反转）
-    fitness = [abs(ctx.single_ic(e)) for e in pop]
-    evaluated = 0
-    for gen in range(max(1, steps // population_size)):
-        # 评价整代（同时尝试入池）
-        for e in pop:
-            ctx.evaluate(e)
-        evaluated += len(pop)
-        # 锦标赛选择
-        def select_one():
-            a, b = rng.randrange(len(pop)), rng.randrange(len(pop))
-            return pop[a] if fitness[a] >= fitness[b] else pop[b]
+           p_crossover: float, p_subtree_mutation: float,
+           tournament_size: int, p_hoist_mutation: float,
+           p_point_mutation: float, p_point_replace: float,
+           parsimony_coefficient: float, feature_windows: str,
+           rank_ic: bool, seed: int) -> dict:
+    """用官方 gplearn 驱动 GP；steps 按「代数×种群」换算为 generations。"""
+    from single_asset.gp_gplearn import run_gp_official
 
-        new_pop, new_fit = [], []
-        # 精英保留
-        best_idx = max(range(len(pop)), key=lambda i: fitness[i])
-        new_pop.append(pop[best_idx]); new_fit.append(fitness[best_idx])
-        while len(new_pop) < population_size:
-            r = rng.random()
-            if r < p_crossover:
-                child = crossover_expression(select_one(), select_one(), rng)
-            elif r < p_crossover + p_subtree_mutation:
-                child = mutate_expression(select_one(), rng)
-            else:
-                child = select_one()
-            new_pop.append(child)
-            new_fit.append(abs(ctx.single_ic(child)))
-        pop, fitness = new_pop, new_fit
-        if (gen + 1) % 5 == 0 or gen == 0:
-            print(f"[gp] gen={gen+1} best_ic={max(fitness):+.4f} pool={ctx.pool.size} eval={ctx.n_eval}")
-    return ctx.result("gp")
-
-
-# ---------------------------------------------------------------------------
-# DSO：深度符号回归（优先队列贪心束搜索）
-# ---------------------------------------------------------------------------
-def run_dso(ctx: SharedContext, steps: int, epsilon: float,
-            length_min: int, length_max: int, seed: int) -> dict:
-    """从简单表达式出发，用优先队列按 IC 贪心扩展，模拟 DSO 的序列符号搜索。"""
-    rng = ctx.rng
-    beam_width = 32
-    # 初始种子：单特征
-    seeds = [random_expression(rng, 0) for _ in range(beam_width)]
-    frontier = []
-    for e in seeds:
-        ic = abs(ctx.single_ic(e))
-        ctx.evaluate(e)
-        frontier.append((ic, e))
-    frontier.sort(key=lambda x: -x[0])
-    best = frontier[0][0]
-    for it in range(steps):
-        # epsilon 探索：偶尔引入全新随机表达式
-        if rng.random() < epsilon:
-            cand = random_expression(rng, rng.randint(length_min, length_max))
-        else:
-            # 从 beam 中挑父代做逐步扩展
-            parent = frontier[rng.randrange(min(len(frontier), 16))][1]
-            cand = mutate_expression(parent, rng, max_depth=2)
-        ic = abs(ctx.single_ic(cand))
-        ctx.evaluate(cand)
-        if ic > best:
-            best = ic
-        # 维护 beam
-        frontier.append((ic, cand))
-        frontier.sort(key=lambda x: -x[0])
-        frontier = frontier[:beam_width]
-        if (it + 1) % 200 == 0:
-            print(f"[dso] step={it+1} best_ic={best:+.4f} pool={ctx.pool.size} eval={ctx.n_eval}")
-    return ctx.result("dso")
+    windows = [int(x) for x in str(feature_windows).replace(";", ",").split(",") if x.strip()]
+    population_size = max(4, int(population_size))
+    generations = max(1, int(steps) // population_size)
+    print(f"[gp] 官方gplearn: steps={steps} -> generations={generations} "
+          f"× pop={population_size}, windows={windows}")
+    return run_gp_official(
+        ctx,
+        generations=generations,
+        population_size=population_size,
+        tournament_size=tournament_size,
+        init_depth_min=init_depth_min,
+        init_depth_max=init_depth_max,
+        p_crossover=p_crossover,
+        p_subtree_mutation=p_subtree_mutation,
+        p_hoist_mutation=p_hoist_mutation,
+        p_point_mutation=p_point_mutation,
+        p_point_replace=p_point_replace,
+        parsimony_coefficient=parsimony_coefficient,
+        rank_ic=rank_ic,
+        windows=windows or None,
+        seed=seed,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -138,7 +90,6 @@ def _llm_propose_via_api(pool_exprs: List[str], api_base: str, api_key: str, mod
     with urllib.request.urlopen(req, timeout=30) as resp:
         body = json.loads(resp.read().decode())
     txt = body["choices"][0]["message"]["content"].strip()
-    # 提取第一行非空的表达式
     for line in txt.splitlines():
         line = line.strip().strip("`").strip()
         if line:
@@ -150,7 +101,6 @@ def _heuristic_propose(ctx: SharedContext, pool_exprs: List[str]) -> object:
     """无 API key 时的内置提案器：基于当前池因子做定向变异（模拟 LLM 改写）。"""
     rng = ctx.rng
     if pool_exprs and rng.random() < 0.7:
-        # 解析已有表达式是最稳妥的「改写」：用 parser 再变异
         from alphagen.data.parser import ExpressionParser
         from alphagen.config import OPERATORS
         parser = ExpressionParser(OPERATORS)
@@ -190,33 +140,11 @@ def run_llm(ctx: SharedContext, steps: int, n_updates: int,
 
 
 # ---------------------------------------------------------------------------
-# HARLA：RL 探索 + 周期性「LLM 改写」
-# ---------------------------------------------------------------------------
-def run_harla(ctx: SharedContext, steps: int, llm_every_n_steps: int,
-              drop_rl_n: int, llm_replace_n: int, seed: int) -> dict:
-    """用随机策略做 RL 式探索，每 N 步淘汰最差因子并注入改写候选。"""
-    rng = ctx.rng
-    interval = max(1, llm_every_n_steps)
-    for it in range(steps):
-        cand = random_expression(rng, rng.randint(1, 4), 0.25)
-        ctx.evaluate(cand)
-        if (it + 1) % interval == 0:
-            # 周期性 HARLA 干预：基于池内因子做批量改写
-            good = [str(e) for e in ctx.pool.exprs[:ctx.pool.size]]
-            for _ in range(llm_replace_n):
-                ctx.evaluate(_heuristic_propose(ctx, good))
-            print(f"[harla] step={it+1} 干预: 改写 {llm_replace_n} 条, pool={ctx.pool.size}, best_ic={ctx.pool.best_ic_ret:+.4f}")
-        if (it + 1) % 500 == 0:
-            print(f"[harla] step={it+1} pool={ctx.pool.size} eval={ctx.n_eval}")
-    return ctx.result("harla")
-
-
-# ---------------------------------------------------------------------------
 # 统一 CLI
 # ---------------------------------------------------------------------------
 def build_parser():
-    p = argparse.ArgumentParser(description="单标的统一因子挖掘（所有方法）")
-    p.add_argument("--method", required=True, choices=["gp", "dso", "llm", "harla"])
+    p = argparse.ArgumentParser(description="单标的/横截面因子挖掘（GP / LLM）")
+    p.add_argument("--method", required=True, choices=["gp", "llm"])
     p.add_argument("--data", required=True)
     p.add_argument("--target_horizon", type=int, default=5)
     p.add_argument("--pool_capacity", type=int, default=10)
@@ -235,27 +163,25 @@ def build_parser():
                    help="single=单标的时序IC；cross=long面板横截面IC")
     p.add_argument("--min_stocks", type=int, default=5,
                    help="横截面模式：每日参与IC计算的最少有效标的数")
-    # GP
+    # GP（官方 gplearn）
     p.add_argument("--population_size", type=int, default=100)
-    p.add_argument("--init_depth_min", type=int, default=2)
-    p.add_argument("--init_depth_max", type=int, default=4)
-    p.add_argument("--p_crossover", type=float, default=0.3)
+    p.add_argument("--init_depth_min", type=int, default=1)
+    p.add_argument("--init_depth_max", type=int, default=3)
+    p.add_argument("--p_crossover", type=float, default=0.7)
     p.add_argument("--p_subtree_mutation", type=float, default=0.1)
-    p.add_argument("--mutual_ic_thres", type=float, default=0.7)
-    # DSO
-    p.add_argument("--epsilon", type=float, default=0.05)
-    p.add_argument("--length_min", type=int, default=2)
-    p.add_argument("--length_max", type=int, default=10)
+    p.add_argument("--tournament_size", type=int, default=20)
+    p.add_argument("--p_hoist_mutation", type=float, default=0.1)
+    p.add_argument("--p_point_mutation", type=float, default=0.1)
+    p.add_argument("--p_point_replace", type=float, default=0.05)
+    p.add_argument("--parsimony_coefficient", type=float, default=0.001)
+    p.add_argument("--feature_windows", default="5,10,20,30,60",
+                   help="预计算时序特征的窗口列表，逗号分隔")
     # LLM
     p.add_argument("--n_updates", type=int, default=20)
     p.add_argument("--n_replace", type=int, default=3)
     p.add_argument("--llm_api_key", default="")
     p.add_argument("--llm_api_base", default="")
     p.add_argument("--llm_model", default="gpt-3.5-turbo")
-    # HARLA
-    p.add_argument("--llm_every_n_steps", type=int, default=200)
-    p.add_argument("--drop_rl_n", type=int, default=10)
-    p.add_argument("--llm_replace_n", type=int, default=3)
     p.add_argument("--save_dir", default="./out/single_asset")
     return p
 
@@ -276,26 +202,24 @@ def main(argv=None):
 
     t0 = time.time()
     if args.method == "gp":
-        result = run_gp(ctx, args.steps, args.population_size, args.init_depth_min,
-                        args.init_depth_max, args.p_crossover, args.p_subtree_mutation, args.seed)
-    elif args.method == "dso":
-        result = run_dso(ctx, args.steps, args.epsilon, args.length_min, args.length_max, args.seed)
+        result = run_gp(
+            ctx, args.steps, args.population_size, args.init_depth_min, args.init_depth_max,
+            args.p_crossover, args.p_subtree_mutation, args.tournament_size,
+            args.p_hoist_mutation, args.p_point_mutation, args.p_point_replace,
+            args.parsimony_coefficient, args.feature_windows, args.rank_ic, args.seed,
+        )
     elif args.method == "llm":
         result = run_llm(ctx, args.steps, args.n_updates, args.n_replace, api_key, api_base, args.llm_model)
-    elif args.method == "harla":
-        result = run_harla(ctx, args.steps, args.llm_every_n_steps, args.drop_rl_n, args.llm_replace_n, args.seed)
     else:
         raise SystemExit(f"未知方法: {args.method}")
 
     result["elapsed_sec"] = round(time.time() - t0, 2)
-    # 保存因子池
-    import json as _json
     os.makedirs(args.save_dir, exist_ok=True)
     out_path = os.path.join(args.save_dir, f"{args.method}_pool.json")
     with open(out_path, "w") as f:
-        _json.dump(ctx.pool.to_json_dict(), f, indent=2, default=str)
+        json.dump(ctx.pool.to_json_dict(), f, indent=2, default=str)
     result["pool_path"] = out_path
-    print("[RESULT_JSON] " + _json.dumps(result, ensure_ascii=False))
+    print("[RESULT_JSON] " + json.dumps(result, ensure_ascii=False))
     return result
 
 

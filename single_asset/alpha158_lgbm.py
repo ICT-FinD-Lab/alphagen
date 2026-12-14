@@ -3,7 +3,7 @@ Alpha158 + LightGBM 监督学习基线 —— 两种评价口径（单标的时�
 
 它回答一个关键问题
 ------------------
-「自动因子挖掘（GP / DSO / RL / LLM / HARLA）挖出的表达式因子，
+「自动因子挖掘（GP / RL / LLM）挖出的表达式因子，
   能不能超过『一堆经典手工因子 + 一个强监督学习模型』？」
 
 本模块就是那个强对手：
@@ -254,7 +254,7 @@ def run_single_lgbm(
         },
         "compare_note": (
             "与因子挖掘同目标(close[t+h]/close[t]-1)、同IC口径、严格时间隔离；"
-            "可直接用 oos_ic / oos_rank_ic 与 GP/DSO/RL/LLM/HARLA 的样本外 IC 对比。"
+            "可直接用 oos_ic / oos_rank_ic 与 GP/RL/LLM 的样本外 IC 对比。"
         ),
     }
     os.makedirs(save_dir, exist_ok=True)

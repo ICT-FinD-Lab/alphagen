@@ -106,6 +106,17 @@ def test_every_method_param_consumed_by_command():
             )
 
 
+def test_method_set_is_exactly_four():
+    """守护平台范围：只保留 RL / GP / LLM / Alpha158+LightGBM 四种算法。
+
+    DSO、HARLA、独立 Alpha158 基线已按需求移除，不得复活。
+    """
+    keys = {m["key"] for m in CATALOG["methods"]}
+    assert keys == {"single_asset_rl", "gp", "llm_only", "alpha158_lgbm"}, keys
+    for removed in ("dso", "rl_harla", "alpha158", "harla"):
+        assert removed not in keys, f"已移除的方法 {removed} 复活了"
+
+
 def test_all_methods_declare_dual_mode():
     """全部方法都必须声明 single/cross 双口径参数，且后端命令支持切换。"""
     for method in CATALOG["methods"]:

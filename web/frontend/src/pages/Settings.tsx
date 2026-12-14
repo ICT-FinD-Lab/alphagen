@@ -203,7 +203,7 @@ export default function Settings() {
             <p className="text-xs leading-relaxed text-muted-foreground">
               前端：React + Vite + Tailwind + shadcn/ui（dashboard-01 风格）<br />
               后端：FastAPI，封装全部后端能力为 REST API<br />
-              本看板覆盖后端所有可调选项与功能：5 种挖掘方法、全部算子/字段、全局配置、PPO 超参、时序/横截面评价、因子池、回测、数据管理与生成参数。所有参数与变量均可在前端设置并真实生效。
+              本看板覆盖后端所有可调选项与功能：4 种算法（RL / 官方 gplearn GP / LLM / Alpha158+LightGBM）、全部算子/字段、全局配置、PPO 超参、单标的/横截面双口径评价、因子池、回测、数据管理与生成参数。所有参数与变量均可在前端设置并真实生效。
             </p>
           </CardContent>
         </Card>

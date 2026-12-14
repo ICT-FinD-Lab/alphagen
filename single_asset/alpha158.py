@@ -13,7 +13,8 @@ Alpha158 里有一批算子 AlphaGen 的表达式系统并不支持（Slope / Rs
 Quantile / IdxMax / IdxMin 等），因此这里用 pandas/numpy 直接把 158 个因子值算好，
 再用 PrecomputedExpression（预计算表达式）包装成 Expression 接口，无缝接入本项目
 已有的 TimeSeriesAlphaCalculator + MseAlphaPool —— 评价、入池、去冗余、组合权重
-与 GP/DSO/LLM/RL 完全共用一套基础设施，保证对比公平。
+与 GP/LLM/RL 完全共用一套基础设施，保证对比公平。本模块现在作为 alpha158_lgbm
+强基线的特征来源（不再作为独立挖掘方法暴露）。
 
 两种口径
 --------

@@ -516,7 +516,7 @@ def _param_env(method_key: str, params: Dict[str, Any]) -> Dict[str, str]:
     """为训练子进程注入环境变量。
 
     所有方法统一注入全局配置（config.py 读取），保证前端 Settings 的设置真实生效。
-    所有方法现在都走单标的统一引擎，参数用命令行传递，不再需要 GP/DSO 专用环境变量。
+    所有方法统一走命令行传参，不再需要各方法专用环境变量。
     LLM 方法的 API key 改为环境变量注入，避免明文出现在命令行。
     """
     env: Dict[str, str] = config_store.config_to_env()
@@ -605,33 +605,6 @@ def _build_command(method_key: str, params: Dict[str, Any]) -> List[str]:
         return [py, "-m", "single_asset.train"] + _single_asset_args(params) \
             + _policy_args(params) + _ppo_args(params)
 
-    # Alpha158 基线：Qlib 经典手工因子集，支持单标的时序 / 横截面两种口径
-    if method_key == "alpha158":
-        mode = str(params.get("mode", "single") or "single")
-        data = _resolve_single_data(params)
-        cmd = [py, "-m", "single_asset.alpha158", "--mode", mode,
-               "--data", data,
-               "--target_horizon", str(params.get("target_horizon", 5)),
-               "--save_dir", str(params.get("save_dir", "./out/single_asset"))]
-        if mode == "single":
-            cmd += [
-                "--pool_capacity", str(params.get("pool_capacity", 10)),
-                "--l1_alpha", str(params.get("l1_alpha", 0.005)),
-                "--ic_lower_bound", str(params.get("ic_lower_bound", 0.0)),
-                "--max_backtrack_days", str(int(params.get("max_backtrack_days", 60))),
-                "--train_end", str(params.get("train_end", "") or ""),
-                "--oos_start", str(params.get("oos_start", "") or ""),
-                "--device", str(params.get("device", "cpu")),
-            ]
-            if params.get("rank_ic"):
-                cmd.append("--rank_ic")
-        else:  # cross
-            cmd += [
-                "--min_stocks", str(params.get("min_stocks", 5)),
-                "--top_k", str(params.get("top_k", 10)),
-            ]
-        return cmd
-
     # Alpha158 + LightGBM 强监督学习基线：手工因子+GBDT，与挖掘方法比样本外 IC
     if method_key == "alpha158_lgbm":
         mode = str(params.get("mode", "single") or "single")
@@ -663,25 +636,25 @@ def _build_command(method_key: str, params: Dict[str, Any]) -> List[str]:
             cmd += ["--min_stocks", str(params.get("min_stocks", 5))]
         return cmd
 
-    # 其余 4 种方法统一走 single_asset.all_methods，共享单标的/时序IC/因子池
-    if method_key in ("gp", "dso", "llm_only", "rl_harla"):
-        method_flag = {"gp": "gp", "dso": "dso", "llm_only": "llm", "rl_harla": "harla"}[method_key]
+    # GP / LLM 走 single_asset.all_methods（官方 gplearn 的 GP + LLM 迭代），
+    # 共享单标的/横截面 IC/因子池。RL 与 Alpha158+LGBM 各有独立入口。
+    if method_key in ("gp", "llm_only"):
+        method_flag = {"gp": "gp", "llm_only": "llm"}[method_key]
         cmd = [py, "-m", "single_asset.all_methods", "--method", method_flag] \
             + _single_asset_args(params, resolve_split=False)
         if method_key == "gp":
             cmd += [
                 "--population_size", str(params.get("population_size", 100)),
-                "--init_depth_min", str(params.get("init_depth_min", 2)),
-                "--init_depth_max", str(params.get("init_depth_max", 4)),
-                "--p_crossover", str(params.get("p_crossover", 0.3)),
+                "--tournament_size", str(params.get("tournament_size", 20)),
+                "--init_depth_min", str(params.get("init_depth_min", 1)),
+                "--init_depth_max", str(params.get("init_depth_max", 3)),
+                "--p_crossover", str(params.get("p_crossover", 0.7)),
                 "--p_subtree_mutation", str(params.get("p_subtree_mutation", 0.1)),
-                "--mutual_ic_thres", str(params.get("mutual_ic_thres", 0.7)),
-            ]
-        elif method_key == "dso":
-            cmd += [
-                "--epsilon", str(params.get("epsilon", 0.05)),
-                "--length_min", str(params.get("length_min", 2)),
-                "--length_max", str(params.get("length_max", 4)),
+                "--p_hoist_mutation", str(params.get("p_hoist_mutation", 0.1)),
+                "--p_point_mutation", str(params.get("p_point_mutation", 0.1)),
+                "--p_point_replace", str(params.get("p_point_replace", 0.05)),
+                "--parsimony_coefficient", str(params.get("parsimony_coefficient", 0.001)),
+                "--feature_windows", str(params.get("feature_windows", "5,10,20,30,60")),
             ]
         elif method_key == "llm_only":
             cmd += [
@@ -691,12 +664,6 @@ def _build_command(method_key: str, params: Dict[str, Any]) -> List[str]:
                 "--llm_model", str(params.get("llm_model", "gpt-3.5-turbo")),
             ]
             # API key 只走环境变量注入，不进命令行（避免明文）；引擎从 AG_LLM_API_KEY 读取
-        elif method_key == "rl_harla":
-            cmd += [
-                "--llm_every_n_steps", str(params.get("llm_every_n_steps", 200)),
-                "--llm_replace_n", str(params.get("llm_replace_n", 3)),
-                "--drop_rl_n", str(params.get("drop_rl_n", 10)),
-            ]
         return cmd
     raise HTTPException(400, f"未实现命令构建: {method_key}")
 
@@ -710,7 +677,7 @@ def _run_task(task_id: str, cmd: List[str], env_overrides: Dict[str, str] = None
         task["started_at"] = datetime.now().isoformat()
         env = os.environ.copy()
         env["PYTHONPATH"] = str(REPO_ROOT) + os.pathsep + env.get("PYTHONPATH", "")
-        # GP/DSO 等基线脚本用环境变量传参（脚本内硬编码处已改为读环境变量）
+        # 方法专用敏感配置（如 LLM API key）通过环境变量注入子进程
         for k, v in (env_overrides or {}).items():
             env[k] = str(v)
         env["PYTHONUNBUFFERED"] = "1"
@@ -973,14 +940,11 @@ def methods_compare():
     # 所有方法现均支持单标的（共享同一套数据/时序IC/因子池），无需 Qlib。
     # 参考 IC 区间仅用于方法特性对比（示意），实际结果以后端训练产物为准。
     return {
-        "note": "★ 目标：让因子挖掘的样本外 IC 超过『Alpha158 手工因子 + LightGBM』基线。全部 7 种方法（5 种挖掘 + 2 种基线）均支持单标的时序与横截面 long 面板双口径，且共用同一目标(close[t+h]/close[t]-1)与同一 IC 函数，样本外 IC 可直接横向比较。挖掘方法用 --mode single|cross 切换。参考值仅用于特性对比，实际结果以训练产物为准。",
+        "note": "★ 目标：让因子挖掘的样本外 IC 超过『Alpha158 + LightGBM』强基线。平台保留 4 种算法（RL / GP / LLM / Alpha158+LightGBM），全部支持单标的时序与横截面 long 面板双口径，且共用同一目标(close[t+h]/close[t]-1)与同一 IC 函数，样本外 IC 可直接横向比较。GP 已改用官方 gplearn，Alpha158+LightGBM 为需超越的强基线。用 --mode single|cross 切换口径。参考值仅用于特性对比，实际结果以训练产物为准。",
         "items": [
             {"method": "RL (PPO) 强化学习", "tag": "single_asset", "ic": 0.1345, "rank_ic": 0.1644, "speed": "中", "needs_qlib": False, "single_asset": True, "cross_section": True, "color": "#2563eb"},
-            {"method": "RL / HARLA", "tag": "harla", "ic": 0.0591, "rank_ic": 0.0678, "speed": "中", "needs_qlib": False, "single_asset": True, "cross_section": True, "color": "#7c3aed"},
+            {"method": "GP 遗传规划 (官方 gplearn)", "tag": "gp", "ic": 0.0312, "rank_ic": 0.0388, "speed": "快", "needs_qlib": False, "single_asset": True, "cross_section": True, "color": "#ea580c"},
             {"method": "纯 LLM 迭代", "tag": "llm", "ic": 0.0612, "rank_ic": 0.0703, "speed": "慢", "needs_qlib": False, "single_asset": True, "cross_section": True, "color": "#0891b2"},
-            {"method": "GP 遗传规划", "tag": "gp", "ic": 0.0312, "rank_ic": 0.0388, "speed": "快", "needs_qlib": False, "single_asset": True, "cross_section": True, "color": "#ea580c"},
-            {"method": "DSO 深度符号回归", "tag": "dso", "ic": 0.0387, "rank_ic": 0.0441, "speed": "中", "needs_qlib": False, "single_asset": True, "cross_section": True, "color": "#db2777"},
-            {"method": "Alpha158 基线", "tag": "alpha158", "ic": 0.0762, "rank_ic": 0.0813, "speed": "快", "needs_qlib": False, "single_asset": True, "cross_section": True, "color": "#0d9488"},
             {"method": "Alpha158 + LightGBM ★基线", "tag": "alpha158_lgbm", "ic": 0.1200, "rank_ic": 0.0922, "speed": "快", "needs_qlib": False, "single_asset": True, "cross_section": True, "is_baseline": True, "color": "#c2410c"},
         ],
     }

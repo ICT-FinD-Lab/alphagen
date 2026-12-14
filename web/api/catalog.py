@@ -7,12 +7,13 @@
   - alphagen/config.py                (OPERATORS / DELTA_TIMES / CONSTANTS / MAX_*)
   - alphagen/data/expression.py       (算子元数、类别)
   - alphagen_qlib/stock_data.py       (FeatureType)
-  - scripts/rl.py                     (RL / HARLA 参数)
-  - scripts/llm_only.py               (LLM-only 参数)
-  - single_asset/all_methods.py       (GP / DSO / LLM / HARLA 单标的参数)
-  - research/gp.py, research/dso.py   (原论文横截面基线存档，非主链路)
+  - single_asset/train.py             (RL 参数：MaskablePPO + 换脑子)
+  - single_asset/all_methods.py       (GP / LLM 参数；GP 走官方 gplearn)
+  - single_asset/gp_gplearn.py        (官方 gplearn 引擎参数)
+  - single_asset/alpha158_lgbm.py     (Alpha158+LightGBM 强基线参数)
   - backtest.py                       (回测参数)
-  - single_asset/train.py             (单标的参数)
+
+本项目仅保留 4 种挖掘算法：RL / GP / LLM / Alpha158+LightGBM，均支持 single/cross 双口径。
 """
 from typing import Any, Dict, List
 
@@ -163,10 +164,10 @@ OUTPUT_PARAMS = [
 ]
 
 # ---------------------------------------------------------------------------
-# 单标的公共参数：所有方法(RL/HARLA/LLM/GP/DSO)都可在单标的上挖掘
-# 数据统一走 CSV/Parquet，评价统一走时序 IC
+# 公共参数：4 种挖掘方法(RL/GP/LLM/Alpha158+LGBM)都可 single/cross 双口径挖掘
+# 数据统一走 CSV/Parquet，评价统一走时序/横截面 IC
 # ---------------------------------------------------------------------------
-# 双口径公共参数：5 种挖掘方法共享（single=单标的时序IC / cross=横截面面板IC）
+# 双口径公共参数：挖掘方法共享（single=单标的时序IC / cross=横截面面板IC）
 MODE_PARAMS = [
     {"key": "mode", "label": "评价口径", "type": "select",
      "default": "single", "options": ["single", "cross"],
@@ -246,19 +247,6 @@ METHODS: List[Dict[str, Any]] = [
         ] + NETWORK_PARAMS + POOL_PARAMS + PPO_PARAMS + TRAIN_EVAL_PARAMS + OUTPUT_PARAMS,
     },
     {
-        "key": "rl_harla",
-        "name": "RL / HARLA 混合",
-        "tag": "harla",
-        "color": "#7c3aed",
-        "desc": "轻量随机策略探索 + HARLA 风格周期性改写最差因子。single=单标的时序IC；cross=横截面IC。无需 Qlib。",
-        "entry": "single_asset.all_methods --method harla",
-        "params": SINGLE_ASSET_CORE + [
-            {"key": "llm_every_n_steps", "label": "干预间隔(步)", "type": "int", "default": 200, "min": 10, "max": 10000, "step": 10, "desc": "每 N 步淘汰最差因子并注入改写候选"},
-            {"key": "drop_rl_n", "label": "每轮淘汰因子数", "type": "int", "default": 10, "min": 1, "max": 50, "step": 1, "desc": "每次干预淘汰的最差 RL 因子条数"},
-            {"key": "llm_replace_n", "label": "每次改写因子数", "type": "int", "default": 3, "min": 1, "max": 20, "step": 1, "desc": "每次干预改写的因子条数"},
-        ],
-    },
-    {
         "key": "llm_only",
         "name": "纯 LLM 迭代",
         "tag": "llm",
@@ -272,59 +260,23 @@ METHODS: List[Dict[str, Any]] = [
     },
     {
         "key": "gp",
-        "name": "遗传规划 GP",
+        "name": "遗传规划 GP (官方 gplearn)",
         "tag": "gp",
         "color": "#ea580c",
-        "desc": "符号因子搜索(种群+选择+交叉+变异)。single=单标的时序IC；cross=横截面IC 作适应度，无需 Qlib。",
+        "desc": "用官方 gplearn SymbolicRegressor 做符号回归搜索：预计算时序特征列→官方进化(pearson=IC/spearman=RankIC)→表达式树翻译回 AlphaGen 因子入池。single=单标的时序IC；cross=横截面IC。不再使用自研 GP 循环。",
         "entry": "single_asset.all_methods --method gp",
         "params": SINGLE_ASSET_CORE + [
-            {"key": "population_size", "label": "种群规模", "type": "int", "default": 100, "min": 20, "max": 2000, "step": 20, "desc": "每代个体数"},
-            {"key": "init_depth_min", "label": "初始深度下限", "type": "int", "default": 2, "min": 1, "max": 10, "step": 1, "desc": "表达式树初始深度下限"},
-            {"key": "init_depth_max", "label": "初始深度上限", "type": "int", "default": 4, "min": 2, "max": 15, "step": 1, "desc": "表达式树初始深度上限"},
-            {"key": "p_crossover", "label": "交叉概率", "type": "float", "default": 0.3, "min": 0, "max": 1, "step": 0.05, "desc": "交叉算子概率"},
-            {"key": "p_subtree_mutation", "label": "变异概率", "type": "float", "default": 0.1, "min": 0, "max": 1, "step": 0.05, "desc": "子树变异概率"},
-            {"key": "mutual_ic_thres", "label": "去冗余IC阈值", "type": "float", "default": 0.7, "min": 0, "max": 1, "step": 0.05, "desc": "入选因子与池内因子的 IC 相关性超过此值则视为冗余"},
-        ],
-    },
-    {
-        "key": "dso",
-        "name": "深度符号回归 DSO",
-        "tag": "dso",
-        "color": "#db2777",
-        "desc": "优先队列贪心束搜索做深度符号优化(逐步扩展表达式树)。single=单标的时序IC；cross=横截面IC 作引导，无需 Qlib。",
-        "entry": "single_asset.all_methods --method dso",
-        "params": SINGLE_ASSET_CORE + [
-            {"key": "epsilon", "label": "探索率", "type": "float", "default": 0.05, "min": 0, "max": 1, "step": 0.01, "desc": "epsilon 贪婪：随机引入新表达式的概率"},
-            {"key": "length_min", "label": "表达式最小深度", "type": "int", "default": 2, "min": 1, "max": 10, "step": 1, "desc": "初始表达式最小深度"},
-            {"key": "length_max", "label": "表达式最大深度", "type": "int", "default": 4, "min": 2, "max": 10, "step": 1, "desc": "扩展时表达式最大深度"},
-        ],
-    },
-    {
-        "key": "alpha158",
-        "name": "Alpha158 基线 (横截面/单标的)",
-        "tag": "alpha158",
-        "color": "#0d9488",
-        "desc": "Qlib 经典手工因子集（158 个价量因子）作为对比基线。single=单标的时序IC+因子池；cross=long面板横截面IC。非搜索算法，直接计算因子。",
-        "entry": "single_asset.alpha158",
-        "params": [
-            {"key": "mode", "label": "评价口径", "type": "select",
-             "default": "single", "options": ["single", "cross"],
-             "option_labels": {"single": "单标的（时序 IC）", "cross": "横截面（long 面板）"},
-             "desc": "single=一条 OHLCV 时间序列；cross=long 面板 CSV(date,instrument,open,high,low,close,volume)"},
-            {"key": "data", "label": "数据文件", "type": "datafile", "default": "", "required": True,
-             "desc": "单标的 CSV/Parquet；横截面 long 面板 CSV"},
-            {"key": "target_horizon", "label": "预测周期(根K线)", "type": "int", "default": 5, "min": 1, "max": 60, "step": 1, "desc": "未来 N 根K线收益作为 IC 目标"},
-            {"key": "pool_capacity", "label": "因子池容量", "type": "int", "default": 10, "min": 2, "max": 100, "step": 1, "desc": "单标的模式：保留的因子数"},
-            {"key": "l1_alpha", "label": "L1 正则系数", "type": "float", "default": 0.005, "min": 0, "max": 0.1, "step": 0.001, "desc": "单标的模式：因子权重 L1 正则"},
-            {"key": "ic_lower_bound", "label": "入池 IC 下界", "type": "float", "default": 0.0, "min": 0.0, "max": 0.5, "step": 0.01, "desc": "单标的模式：因子入池最低 IC"},
-            {"key": "max_backtrack_days", "label": "数据回看天数", "type": "int", "default": 60, "min": 20, "max": 120, "step": 5, "desc": "计算滚动因子时额外向前取的天数"},
-            {"key": "train_end", "label": "训练截止日", "type": "str", "default": "", "desc": "单标的模式：按时间切分训练集"},
-            {"key": "oos_start", "label": "样本外起始日", "type": "str", "default": "", "desc": "单标的模式：样本外起点"},
-            {"key": "rank_ic", "label": "用 Rank IC 评价", "type": "bool", "default": False, "desc": "单标的模式：以 Spearman 取代 Pearson"},
-            {"key": "min_stocks", "label": "最少有效标的数", "type": "int", "default": 5, "min": 2, "max": 100, "step": 1, "desc": "横截面模式：每日参与 IC 计算的最少标的数"},
-            {"key": "top_k", "label": "组合因子数", "type": "int", "default": 10, "min": 1, "max": 50, "step": 1, "desc": "横截面模式：Top-K 因子等权组合"},
-            {"key": "device", "label": "计算设备", "type": "select", "default": "cpu", "options": ["cpu", "cuda", "cuda:0"], "desc": "torch 设备（单标的模式）"},
-            {"key": "save_dir", "label": "输出目录", "type": "str", "default": "./out/single_asset", "desc": "结果 JSON 保存目录"},
+            {"key": "population_size", "label": "种群规模", "type": "int", "default": 100, "min": 20, "max": 2000, "step": 20, "desc": "gplearn 每代个体数；steps/种群规模=进化代数"},
+            {"key": "tournament_size", "label": "锦标赛规模", "type": "int", "default": 20, "min": 2, "max": 200, "step": 1, "desc": "gplearn 锦标赛选择的参赛个体数"},
+            {"key": "init_depth_min", "label": "初始深度下限", "type": "int", "default": 1, "min": 1, "max": 10, "step": 1, "desc": "表达式树初始深度下限"},
+            {"key": "init_depth_max", "label": "初始深度上限", "type": "int", "default": 3, "min": 2, "max": 15, "step": 1, "desc": "表达式树初始深度上限"},
+            {"key": "p_crossover", "label": "交叉概率", "type": "float", "default": 0.7, "min": 0, "max": 1, "step": 0.05, "desc": "gplearn 交叉算子概率"},
+            {"key": "p_subtree_mutation", "label": "子树变异概率", "type": "float", "default": 0.1, "min": 0, "max": 1, "step": 0.05, "desc": "gplearn 子树变异概率"},
+            {"key": "p_hoist_mutation", "label": "提升变异概率", "type": "float", "default": 0.1, "min": 0, "max": 1, "step": 0.05, "desc": "gplearn hoist 变异概率"},
+            {"key": "p_point_mutation", "label": "点变异概率", "type": "float", "default": 0.1, "min": 0, "max": 1, "step": 0.05, "desc": "gplearn 点变异概率"},
+            {"key": "p_point_replace", "label": "点替换概率", "type": "float", "default": 0.05, "min": 0, "max": 1, "step": 0.01, "desc": "gplearn 点变异时单节点替换概率"},
+            {"key": "parsimony_coefficient", "label": "简洁系数", "type": "float", "default": 0.001, "min": 0, "max": 0.1, "step": 0.001, "desc": "惩罚复杂表达式，抑制 bloat"},
+            {"key": "feature_windows", "label": "特征窗口", "type": "str", "default": "5,10,20,30,60", "desc": "预计算时序特征(Ref/Mean/Std/Delta)的窗口列表，逗号分隔"},
         ],
     },
     {

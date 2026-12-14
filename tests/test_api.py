@@ -35,7 +35,11 @@ def test_health():
 
 def test_catalog_endpoint():
     d = client.get("/api/catalog").json()
-    assert len(d["methods"]) == 7
+    # 平台精简为 4 种算法：RL / GP(官方gplearn) / LLM / Alpha158+LightGBM
+    assert len(d["methods"]) == 4
+    assert {m["key"] for m in d["methods"]} == {
+        "single_asset_rl", "gp", "llm_only", "alpha158_lgbm"
+    }
     assert "operators" in d and "global_config" in d
 
 

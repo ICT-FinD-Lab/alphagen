@@ -1,7 +1,7 @@
 # AlphaGen 依赖 —— 全部更新至最新可用版（查询日期 2026-12-13）
 # 说明：运行环境为 Python 3.11；numpy 绝对最新版 2.5.5 要求 Python>=3.12，
 #       故此处锁定 Python 3.11 下可安装的最新版 2.4.6。其余包均为绝对最新版。
-# 核心 RL 已迁移到 gymnasium；gym 仅用于 dso 遗留脚本，保留其最终版本。
+# 核心 RL 使用 gymnasium；gym 为部分第三方包的传递依赖，保留其最终版本兼容。
 baostock==0.9.4
 gymnasium==1.4.0
 gym==0.26.2
@@ -30,8 +30,8 @@ loguru==0.7.3
 requests==2.34.2
 tqdm==4.70.1
 
-# 研究基线（可选，仅 research/gp.py 需要；主链路不需要）
-# gplearn==0.4.3
+# GP 挖掘主链路（single_asset/gp_gplearn.py 用官方 SymbolicRegressor；0.4.3 支持 Python 3.11）
+gplearn==0.4.3
 
 # 遗留横截面脚本专用（backtest.py / alphagen/trade / alphagen_llm 旧 client；
 # 单标的挖掘与 Web 看板主链路不需要，默认不安装。如需运行这些脚本请手动装：）

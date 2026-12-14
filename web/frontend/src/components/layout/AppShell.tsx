@@ -191,7 +191,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <kbd className="ml-2 rounded border bg-background px-1 font-mono text-[10px]">⌘K</kbd>
             </div>
             <Badge variant="info" className="hidden gap-1 sm:inline-flex">
-              <Zap className="h-3 w-3" /> KDD'23 · HARLA'26
+              <Zap className="h-3 w-3" /> 4 算法 · 双口径因子挖掘
             </Badge>
             <Button variant="ghost" size="icon"><Bell className="h-4 w-4" /></Button>
             <Button variant="ghost" size="icon"><CircleHelp className="h-4 w-4" /></Button>

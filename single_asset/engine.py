@@ -1,20 +1,19 @@
 """
-单标的统一搜索引擎。
+单标的/横截面统一搜索引擎。
 
-把 5 种挖掘方法统一到同一套基础设施上：
-    数据(single_asset.data) + 时序IC计算器(single_asset.calculator) + 因子池(linear_alpha_pool)
+把 4 种算法统一到同一套基础设施上：
+    数据(single_asset.data) + IC计算器(single_asset.calculator) + 因子池(linear_alpha_pool)
 
-每种方法的差别只在「如何生成候选表达式」，评价与入池完全一致：
-    single_asset_rl : MaskablePPO 交互式构造（仍走 single_asset.train，最优化）
-    rl_harla        : RL 探索 + 周期性 LLM/HARLA 风格改因子
-    llm_only        : 纯 LLM 风格迭代生成/改写候选（无 API key 时用内置启发式生成器）
-    gp              : 遗传规划（种群 + 锦标赛选择 + 交叉 + 变异）
-    dso             : 深度符号回归（优先队列贪心/束搜索式符号构建）
+各算法差别只在「如何生成候选表达式」，评价与入池完全一致：
+    single_asset_rl : MaskablePPO 交互式构造（走 single_asset.train，最优化）
+    gp              : 官方 gplearn 符号回归（走 gp_gplearn.py）
+    llm_only        : 纯 LLM 迭代生成/改写候选（无 API key 时用内置启发式生成器）
+    alpha158_lgbm   : Alpha158 + LightGBM 强基线（走 alpha158_lgbm.py）
 
 本模块提供：
     SharedContext —— 数据/计算器/因子池的统一装配
     random_expression —— 从 config 的算子/时间窗/常数构造合法表达式树
-    CandidatePool —— 候选去重 + 适应度缓存
+    mutate_expression / crossover_expression —— 表达式变异/交叉
 """
 from __future__ import annotations
 
