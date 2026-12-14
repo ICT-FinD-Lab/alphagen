@@ -4,7 +4,7 @@
  */
 import { describe, it, expect } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
-import { ValidationCard } from './Data'
+import { ValidationCard, ModeBlock } from './Data'
 
 const badReport = {
   ok: false,
@@ -87,5 +87,64 @@ describe('ValidationCard — 合格数据', () => {
   it('report 为空时不渲染', () => {
     const { container } = render(<ValidationCard name="x" report={null as any} />)
     expect(container.firstChild).toBeNull()
+  })
+
+  it('边界：可用口径无错误无警告 → 展开后显示「无问题」', () => {
+    const clean = {
+      ...goodReport,
+      single: { usable: true, errors: [], warnings: [], stats: {} },
+    }
+    render(<ValidationCard name="clean.csv" report={clean as any} />)
+    fireEvent.click(screen.getAllByRole('button')[0])
+    expect(screen.getByText('数据符合挖掘要求，无问题。')).toBeInTheDocument()
+  })
+
+  it('边界：stats 缺失时不渲染统计画像', () => {
+    const noStats = {
+      ...goodReport,
+      single: { usable: true, errors: [], warnings: [] }, // 无 stats 字段
+    }
+    const { container } = render(<ValidationCard name="nostats.csv" report={noStats as any} />)
+    // 单标的口径可展开且无 stats 区块崩溃
+    fireEvent.click(screen.getAllByRole('button')[0])
+    expect(container.textContent).not.toContain('undefined')
+  })
+
+  it('边界：未知 recommend 值回退为原值而非崩溃', () => {
+    const weird = { ...goodReport, recommend: 'mystery' }
+    render(<ValidationCard name="weird.csv" report={weird as any} />)
+    expect(screen.getByText(/推荐：mystery/)).toBeInTheDocument()
+  })
+
+  it('边界：columns 为空 → 显示 0 列', () => {
+    const noCols = { ...badReport, columns: [] }
+    render(<ValidationCard name="noc.csv" report={noCols as any} />)
+    expect(screen.getByText(/noc.csv · 2 行 · 0 列/)).toBeInTheDocument()
+  })
+})
+
+// ---- ModeBlock 独立边界 ----
+describe('ModeBlock — 单口径边界', () => {
+  it('rep 为 undefined 时不渲染', () => {
+    const { container } = render(
+      <ModeBlock title="横截面" rep={undefined as any} bad={false} />
+    )
+    expect(container.firstChild).toBeNull()
+  })
+
+  it('统计字段超多时最多显示 8 项', () => {
+    const stats: Record<string, number> = {}
+    for (let i = 0; i < 15; i++) stats[`k${i}`] = i
+    render(
+      <ModeBlock
+        title="单标的"
+        rep={{ usable: true, errors: [], warnings: [], stats }}
+        bad={false}
+      />
+    )
+    fireEvent.click(screen.getByRole('button'))
+    // Object.entries(...).slice(0,8)：应只渲染 8 个统计徽标
+    const badges = screen.getAllByText(/^k\d+=\d+$/)
+    expect(badges.length).toBe(8)
   })
 })

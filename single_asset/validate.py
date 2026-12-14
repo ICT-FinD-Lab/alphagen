@@ -45,6 +45,7 @@ def _numeric(series: pd.Series) -> pd.Series:
 def _check_numeric(df: pd.DataFrame, errors: List[str], warnings: List[str], stats: Dict) -> None:
     """检查 OHLCV 列能否转为数值，并统计各列非法值。"""
     bad_cols: Dict[str, int] = {}
+    nonfinite: Dict[str, int] = {}
     nonpos: Dict[str, int] = {}
     for col in sorted(REQUIRED_OHLCV):
         if col not in df.columns:
@@ -53,6 +54,12 @@ def _check_numeric(df: pd.DataFrame, errors: List[str], warnings: List[str], sta
         n_bad = int(num.isna().sum())
         if n_bad:
             bad_cols[col] = n_bad
+        # inf/-inf 是非法值：np.isfinite 会把它从有效行里剔除，
+        # 若不在此显式拦截，单个 inf 行会被静默丢弃而校验仍判可用——
+        # 与 NaN 的处理不一致，违背"非法数据入口即发现"。
+        n_inf = int(np.isinf(num.to_numpy(dtype=float)).sum())
+        if n_inf:
+            nonfinite[col] = n_inf
         # 价格列应 > 0；成交量应 >= 0
         finite = num[np.isfinite(num)]
         if col in {"open", "high", "low", "close"}:
@@ -62,10 +69,14 @@ def _check_numeric(df: pd.DataFrame, errors: List[str], warnings: List[str], sta
         if n_nonpos:
             nonpos[col] = n_nonpos
     stats["non_numeric_cells"] = bad_cols
+    stats["non_finite_cells"] = nonfinite
     stats["invalid_value_cells"] = nonpos
     if bad_cols:
         detail = ", ".join(f"{k}:{v}个" for k, v in bad_cols.items())
         errors.append(f"存在无法解析为数字的值（{detail}）；请清理文本/空字符串/千分位符号后重试")
+    if nonfinite:
+        detail = ", ".join(f"{k}:{v}个" for k, v in nonfinite.items())
+        errors.append(f"存在无穷大(inf)等非有限值（{detail}）；这些行会在挖掘时被丢弃，请检查数据源是否除零")
     if nonpos:
         detail = ", ".join(f"{k}:{v}个" for k, v in nonpos.items())
         errors.append(f"价格必须为正、成交量必须非负（{detail}）；请检查数据源")

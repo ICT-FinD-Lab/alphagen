@@ -51,6 +51,52 @@ describe('api.req 错误解析', () => {
       expect(e.report).toEqual(report)
     }
   })
+
+  it('边界：detail 为字符串且无 report → report 为 null', async () => {
+    mockFetch(resp({ detail: '普通错误' }, 500))
+    try {
+      await api.parse('x')
+      throw new Error('应当 reject')
+    } catch (e: any) {
+      expect(e.message).toBe('普通错误')
+      expect(e.report).toBeNull()
+      expect(e.status).toBe(500)
+    }
+  })
+
+  it('边界：非 JSON body → 回退到 statusText', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: false, status: 503, statusText: 'Service Unavailable',
+      json: async () => { throw new Error('not json') },
+    } as unknown as Response))
+    try {
+      await api.parse('x')
+      throw new Error('应当 reject')
+    } catch (e: any) {
+      expect(e.message).toBe('Service Unavailable')
+      expect(e.report).toBeNull()
+      expect(e.status).toBe(503)
+    }
+  })
+
+  it('边界：report 显式为 null → 保持 null 而非抛错', async () => {
+    mockFetch(resp({ detail: '校验未过', report: null }, 400))
+    try {
+      await api.parse('x')
+      throw new Error('应当 reject')
+    } catch (e: any) {
+      expect(e.message).toBe('校验未过')
+      expect(e.report).toBeNull()
+    }
+  })
+
+  it('边界：成功响应 ok=false 业务失败不进入 catch（由调用方判断）', async () => {
+    // evaluate 等业务失败是 200 + ok:false，req 原样返回，调用方自行处理
+    mockFetch(resp({ ok: false, error: '表达式语法错误' }, 200))
+    const d = await api.evaluate({ expression: 'BAD(' })
+    expect(d.ok).toBe(false)
+    expect(d.error).toContain('表达式')
+  })
 })
 
 describe('api.uploadData 校验报告透传', () => {

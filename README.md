@@ -132,6 +132,7 @@ alphagen/
 ├── tests/                     # ★ 后端单元测试（pytest）：数据校验/命令透传/API/前后端覆盖契约
 │   ├── conftest.py            #   确定性测试数据构造夹具（规范/各类不规范 OHLCV）
 │   ├── test_validate.py       #   数据导入校验全部边界（非法数据入口拦截）
+│   ├── test_edge_cases.py     #   ★ 边界专项：inf/NaN/空数据/阈值临界/404/日期越界/缺省参数
 │   ├── test_command_build.py  #   命令构建 + 参数真实消费 + 脚本 flag 接受度
 │   ├── test_api.py            #   FastAPI 端点（上传拦截/校验端点/关键回归）
 │   └── test_coverage_contract.py # 前后端全覆盖契约（AGENTS.md 第二铁律守护）
@@ -163,8 +164,8 @@ cd web/frontend && pnpm install && cd ../..
 **安装后先跑测试确认环境健康**（非法数据校验、参数透传、前后端覆盖契约均有自动化守护）：
 
 ```bash
-python -m pytest tests/ -q          # 后端 62 项单元测试
-cd web/frontend && pnpm test        # 前端 12 项单元测试（vitest）
+python -m pytest tests/ -q          # 后端 85 项单元测试（含 23 项边界专项）
+cd web/frontend && pnpm test        # 前端 22 项单元测试（vitest）
 ```
 
 ### 4.3 方式一：命令行挖掘（最快上手）
@@ -506,12 +507,13 @@ PYTHONPATH=. python -m single_asset.train --data <数据.csv> \
 
 | 层面 | 框架 | 运行命令 | 覆盖范围 |
 |---|---|---|---|
-| 后端 | pytest + FastAPI TestClient | `python -m pytest tests/ -q` | 62 项：数据校验全部边界（缺列/非数值/负价格/行数不足/恒定价/标的不足/面板稀疏/日期异常）、列名别名归一化、上传 400 拦截且不落盘、校验端点三模式、命令构建与参数真实消费、脚本 flag 接受度、前后端覆盖契约 |
-| 前端 | vitest + jsdom + testing-library | `cd web/frontend && pnpm test` | 12 项：API 校验报告结构化错误解析（含上传被拒 report 透传）、validateData 路径编码、校验报告卡片对非法/合格数据的展示与展开 |
+| 后端 | pytest + FastAPI TestClient | `python -m pytest tests/ -q` | 85 项：数据校验全部边界（缺列/非数值/负价格/行数不足/恒定价/标的不足/面板稀疏/日期异常）+ 边界专项 23 项（inf/NaN/空数据/单行/大小写列名/零成交量/MIN_ROWS 与 RECOMMENDED_ROWS 精确阈值/横截面日期阈值/数据容器构造期抛错/404/日期越界回退/缺省参数）、列名别名归一化、上传 400 拦截且不落盘、校验端点三模式、命令构建与参数真实消费、脚本 flag 接受度、前后端覆盖契约 |
+| 前端 | vitest + jsdom + testing-library | `cd web/frontend && pnpm test` | 22 项：API 校验报告结构化错误解析（含上传被拒 report 透传、detail 为纯字符串、非 JSON body、report=null、业务失败 ok:false）、validateData 路径编码、校验报告卡片对非法/合格数据的展示与展开、ModeBlock 单口径边界（无问题/stats 缺失/未知 recommend/超多统计项截断为 8） |
 
 **关键守护点**：
 
-- **非法数据入口拦截**：`tests/test_validate.py` 对每一种不规范数据断言其被 `validate_single` / `validate_cross` 判为不可用并给出具体原因；`tests/test_api.py` 断言不规范上传返回 400 且**坏文件不落盘**。
+- **非法数据入口拦截**：`tests/test_validate.py` 对每一种不规范数据断言其被 `validate_single` / `validate_cross` 判为不可用并给出具体原因；`tests/test_api.py` 断言不规范上传返回 400 且**坏文件不落盘**；`tests/test_edge_cases.py` 覆盖临界边界。
+- **边界排查实战成果**：边界专项测试曾捕获一个真实缺陷——单个 `inf`（无穷大）值会被 `np.isfinite` 从有效行静默剔除，而 `_check_numeric` 只统计 `isna` 未统计 `isinf`，导致含 `inf` 的数据仍被判为可用。已修复：`_check_numeric` 新增 `non_finite_cells` 统计并对 `inf` 报错，与 `NaN` 处理对齐。这正是"边界条件排查"的价值——普通用例发现不了、却会在真实脏数据上中招的问题被自动化拦在入口。
 - **参数不悬空**：`tests/test_command_build.py` + `tests/test_coverage_contract.py` 断言 `catalog.py` 暴露的每个参数都被 `_build_command` 读取、生成的每个 `--flag` 都被目标脚本 argparse 接受、每种参数类型前端都能渲染。
 - **前后端契约**：`tests/test_coverage_contract.py` 断言后端每个 `/api` 端点前端都有封装、后端无孤儿调用、`catalog` 每个顶层字段前端类型都有声明、全部方法双口径元数据一致。
 
