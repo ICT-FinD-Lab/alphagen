@@ -141,6 +141,9 @@ alphagen/
 │   ├── test_rl_action_mask_cache.py # 动作掩码缓存（同状态命中/变状态失效/校验只算一次）
 │   ├── test_rl_save_freq.py   #   RL 模型保存频率（save_freq + 因子池 JSON 始终写）
 │   ├── test_rl_transformer_perf.py # Transformer 专项提速（padding 裁剪等价 + masked 池化正确性 + 工厂装配）
+│   ├── test_eval_cache.py     #   求值缓存（开关数值一致 + 命中不重算 + clone 隔离 + 单标的/横截面）
+│   ├── test_gp_rolling_vectorized.py # GP 预计算滚动向量化（sliding_window_view 与逐行等价）
+│   ├── test_alpha158_speed.py #   Alpha158 滚动算子向量化等价（slope/rsquare/resi/idxmax/idxmin）
 │   └── test_coverage_contract.py # 前后端全覆盖契约（AGENTS.md 第二铁律守护）
 ├── pytest.ini                 # pytest 配置（隔离损坏的第三方插件）
 ├── requirements.txt           # Python 依赖（精简后仅主链路所需，Python 3.11 可用最新版）
@@ -169,7 +172,7 @@ cd web/frontend && pnpm install && cd ../..
 **安装后先跑测试确认环境健康**（非法数据校验、参数透传、前后端覆盖契约均有自动化守护）：
 
 ```bash
-python -m pytest tests/ -q          # 后端 139 项单元测试（含边界专项 + 官方 GP/LLM/IC/scipy/pandera/Alpha158 契约 + 性能优化等价性 + RL 性能专项 + Transformer 专项提速）
+python -m pytest tests/ -q          # 后端 163 项单元测试（含边界专项 + 官方 GP/LLM/IC/scipy/pandera/Alpha158 契约 + 性能优化等价性 + RL/Transformer 性能专项 + 求值缓存/GP滚动/Alpha158向量化等价性）
 cd web/frontend && pnpm test        # 前端 22 项单元测试（vitest）
 ```
 
@@ -555,7 +558,7 @@ PYTHONPATH=. python -m single_asset.train --data <数据.csv> \
 
 | 层面 | 框架 | 运行命令 | 覆盖范围 |
 |---|---|---|---|
-| 后端 | pytest + FastAPI TestClient | `python -m pytest tests/ -q` | 139 项：数据校验全部边界（缺列/非数值/负价格/行数不足/恒定价/标的不足/面板稀疏/日期异常）+ 边界专项 23 项（inf/NaN/空数据/单行/大小写列名/零成交量/MIN_ROWS 与 RECOMMENDED_ROWS 精确阈值/横截面日期阈值/数据容器构造期抛错/404/日期越界回退/缺省参数）、官方 gplearn GP 引擎专项（表达式树翻译/非法输入拒绝/预计算特征/single+cross 端到端）、官方 openai SDK 专项（SDK 调用路径/base_url 归一化/响应解析/空响应拒绝）、性能优化等价性 4 项（坐标下降全局最优 + 向量化秩次与 scipy 逐元素一致）、RL 性能专项 12 项（线程数决策/幂等 + 动作掩码缓存正确性 + save_freq 保存频率）、Transformer 专项 11 项（padding 裁剪逐元素等价 + masked 池化忽略 padding + 两模式输出差异 + 工厂装配 pool_mode + 全 padding/满长边界）、列名别名归一化、上传 400 拦截且不落盘、校验端点三模式、命令构建与参数真实消费、脚本 flag 接受度、4 算法范围与双口径契约 |
+| 后端 | pytest + FastAPI TestClient | `python -m pytest tests/ -q` | 163 项：数据校验全部边界（缺列/非数值/负价格/行数不足/恒定价/标的不足/面板稀疏/日期异常）+ 边界专项 23 项（inf/NaN/空数据/单行/大小写列名/零成交量/MIN_ROWS 与 RECOMMENDED_ROWS 精确阈值/横截面日期阈值/数据容器构造期抛错/404/日期越界回退/缺省参数）、官方 gplearn GP 引擎专项（表达式树翻译/非法输入拒绝/预计算特征/single+cross 端到端）、官方 openai SDK 专项（SDK 调用路径/base_url 归一化/响应解析/空响应拒绝）、性能优化等价性 4 项（坐标下降全局最优 + 向量化秩次与 scipy 逐元素一致）、RL 性能专项 12 项（线程数决策/幂等 + 动作掩码缓存正确性 + save_freq 保存频率）、Transformer 专项 11 项（padding 裁剪逐元素等价 + masked 池化忽略 padding + 两模式输出差异 + 工厂装配 pool_mode + 全 padding/满长边界）、求值缓存专项 7 项（开关数值一致 + 命中不重算 + clone 隔离 + 淘汰重算 + 单标的/横截面）、GP 滚动向量化 11 项（sliding_window_view 与逐行循环逐元素一致含 NaN）、Alpha158 向量化 6 项（5 个滚动算子等价 + 边界 + 158 因子完整）、列名别名归一化、上传 400 拦截且不落盘、校验端点三模式、命令构建与参数真实消费、脚本 flag 接受度、4 算法范围与双口径契约 |
 | 前端 | vitest + jsdom + testing-library | `cd web/frontend && pnpm test` | 22 项：API 校验报告结构化错误解析（含上传被拒 report 透传、detail 为纯字符串、非 JSON body、report=null、业务失败 ok:false）、validateData 路径编码、校验报告卡片对非法/合格数据的展示与展开、ModeBlock 单口径边界（无问题/stats 缺失/未知 recommend/超多统计项截断为 8） |
 
 **关键守护点**：
@@ -601,12 +604,21 @@ PYTHONPATH=. python -m single_asset.train --data <数据.csv> \
 - **(b) masked 池化（正确性修复）**：旧 `res.mean(dim=1)` 把 padding 位置的非零表示算入，稀释真实信号（与 masked 差异达 1.3）。新增 `pool_mode`：`masked`（默认）只对有效位置求平均，`mean` 保留旧行为供 A/B。
 - 实现于 `policy.py` 的 `_pool_valid()` + 两个注意力网络 forward；Web catalog 暴露 `pool_mode`（仅 transformer/decoder 显示），`_policy_args` 透传 `--pool_mode`。240 步真实训练链路（CPU）验证跑通。
 
-### 17.5 评估后未采纳的优化（诚实记录）
+### 17.5 全算法共享基础设施提速（覆盖全部 4 算法）
 
-- **表达式求值缓存**：单次 `evaluate_alpha` 仅约 0.15ms，收益远低于状态失效风险，不引入。
+17.1~17.4 之外，对 RL / GP / LLM / Alpha158+LGBM **共用**的评价与预处理链路再榨一轮：
+
+- **(a) 表达式求值缓存（最大头，影响全部算法）**：profiling 发现挖掘中同一表达式被反复求值——LLM 40 轮实验中 `evaluate_alpha` 调用 2263 次但仅 104 个唯一表达式（**重复率 95.4%**，单个高频因子被算 122 次）。一个 calculator 绑定固定 data/target，`evaluate_alpha` 是纯函数，故在 `TensorAlphaCalculator` 加带容量上限（4096）的缓存，返回 `clone` 杜绝调用方污染。实测 LLM 挖掘 **1.079s → 0.676s（1.60×）**，best_ic 差异 0；GP 端到端 **1.533s → 0.830s（1.85×，叠加下项）**。可通过 `use_cache=False` 关闭。
+- **(b) GP 预计算滚动向量化**：`gp_gplearn._rolling_apply` 的 Mean/Std 原为 O(T) 次 Python 循环 + nanmean/nanstd，改用 `sliding_window_view` 向量化，单标的 **9ms→0.09ms（100×+）**、面板 6×，逐元素等价（含 NaN 窗口）。
+- **(c) Alpha158 滚动算子向量化**：`_rolling_slope/rsquare/resi/idxmax/idxmin` 原用 pandas `rolling.apply` 逐窗口回调（占 computation 84%），改 `sliding_window_view` 后 `compute_alpha158` **194ms → 34.6ms（5.6×）**，逐元素等价（含退化方差/NaN 语义），158 因子集合不变。
+- 评估后**未采纳**：坐标下降增量更新（普遍仅 3~5%、病态矩阵略快，但改动核心求解器风险收益不划算，保持已验证稳定的实现）；ExpressionParser 构造（仅 0.0037ms，非热点）。
+
+### 17.6 评估后未采纳的优化（诚实记录）
+
 - **策略网络 forward 轻量化（LSTM）**：拆解实测 `beg/cat/long` 仅占 1.6%、`emb+pos` 占 4%，**94% 是 `torch.lstm` 的 C++ kernel**——Python 层微优化无价值且会改变数值语义，不碰。（Transformer 不同，见 17.4。）
 - **`torch.compile`**：本次 2048 步短任务首次编译约 16s，稳态单条前向 251us 反而慢于 eager（221us，LSTM 是 memory-bound，inductor 无收益），不接入。
 - **nested tensor 快速路径（Transformer）**：把 leaky_relu 换成字符串 `relu` 可启用 `nn.TransformerEncoder` 的 nested tensor，但实测反而更慢（4.44ms vs 4.21ms）且改变激活函数数值语义，不采纳；保留告警。
+- **坐标下降进一步向量化**：`np.where` 版反而更慢（0.836ms vs 0.342ms）；增量更新仅 3~5%，风险收益不划算，不引入。
 - **import 冷启动**：`torch._dynamo/inductor` 首次 import 约 1.7s 是一次性成本，多轮训练摊薄；Web 以子进程训练，每次调用独立进程无法跨训练摊薄，但相对训练本身占比小。
 
-**正确性守护**：`test_perf_optimizations.py`（4 项，坐标下降最优性 / 退化矩阵 / 秩次与 scipy 逐元素一致 / Spearman 范围）+ `test_rl_threads.py`（5 项）+ `test_rl_action_mask_cache.py`（4 项）+ `test_rl_save_freq.py`（3 项）+ `test_rl_transformer_perf.py`（11 项，padding 裁剪逐元素等价 / masked 忽略 padding / 两模式差异 / 工厂装配 / 全 padding 与满长边界）。所有优化均不改变对外 IC 契约与动作合法性，端到端 GP（300 步 0.96s）/ LLM（60 步 0.39s）/ Transformer RL（240 步）结果正常。
+**正确性守护**：`test_perf_optimizations.py`（4 项）+ `test_rl_threads.py`（5 项）+ `test_rl_action_mask_cache.py`（4 项）+ `test_rl_save_freq.py`（3 项）+ `test_rl_transformer_perf.py`（11 项）+ `test_eval_cache.py`（7 项，开关数值一致 / 命中不重算 / clone 隔离 / 淘汰重算 / 单标的+横截面）+ `test_gp_rolling_vectorized.py`（11 项）+ `test_alpha158_speed.py`（6 项）。所有优化均不改变对外 IC 契约与动作合法性；端到端四算法均验证正常：GP best_ic=0.2442、LLM best_ic=0.2193、Transformer RL best_ic=0.25、Alpha158+LGBM oos_ic=0.1145。

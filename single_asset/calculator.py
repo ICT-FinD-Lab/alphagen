@@ -107,6 +107,8 @@ class TimeSeriesAlphaCalculator(TensorAlphaCalculator):
         target: Optional[Expression] = None,
         rank_ic: bool = False,
         min_samples: int = 20,
+        use_cache: bool = True,
+        cache_size: int = 4096,
     ):
         self.data = data
         self.min_samples = min_samples
@@ -116,7 +118,7 @@ class TimeSeriesAlphaCalculator(TensorAlphaCalculator):
             self._target = raw
         else:
             self._target = None
-        super().__init__(self._target)
+        super().__init__(self._target, use_cache=use_cache, cache_size=cache_size)
 
     @property
     def n_days(self) -> int:
@@ -128,7 +130,7 @@ class TimeSeriesAlphaCalculator(TensorAlphaCalculator):
             raise ValueError("必须先设置 target 才能计算非 mutual 的 IC。")
         return self._target
 
-    def evaluate_alpha(self, expr: Expression) -> Tensor:
+    def _evaluate_alpha_impl(self, expr: Expression) -> Tensor:
         """因子求值。单标的下不再按天横截面标准化（那会把因子归零）。
 
         这里可选地做“按时间”的标准化：去均值、除以时序标准差。
@@ -222,6 +224,8 @@ class CrossSectionAlphaCalculator(TensorAlphaCalculator):
         target: Optional[Expression] = None,
         rank_ic: bool = False,
         min_stocks: int = 5,
+        use_cache: bool = True,
+        cache_size: int = 4096,
     ):
         self.data = data
         self.rank_ic = rank_ic
@@ -231,13 +235,13 @@ class CrossSectionAlphaCalculator(TensorAlphaCalculator):
             self._target = _cs_zscore_keep_nan(raw)
         else:
             self._target = None
-        super().__init__(self._target)
+        super().__init__(self._target, use_cache=use_cache, cache_size=cache_size)
 
     @property
     def n_days(self) -> int:
         return self.data.n_days
 
-    def evaluate_alpha(self, expr: Expression) -> Tensor:
+    def _evaluate_alpha_impl(self, expr: Expression) -> Tensor:
         return _cs_zscore_keep_nan(expr.evaluate(self.data))   # [T, N]
 
     def _daily_ic(self, value1: Tensor, value2: Tensor, spearman: bool = False) -> float:
