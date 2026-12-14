@@ -99,7 +99,8 @@ alphagen/
 │   ├── trade/                 #   原论文遗留的交易策略抽象（横截面）
 │   └── utils/                 #   相关性、日志、随机种子、pytorch 工具
 ├── single_asset/              # ★ 挖掘核心（自研，主链路；single/cross 双口径）
-│   ├── data.py                #   CSV/Parquet/Feather 读取，单标的数据容器(N=1)，列名归一化
+│   ├── data.py                #   CSV/Parquet/Feather 读取，单标的数据容器(N=1)，列名归一化(COLUMN_ALIASES 单一真相源)
+│   ├── validate.py            #   ★ 导入即校验：single/cross 双口径体检，返回 usable/errors/warnings/stats
 │   ├── panel_data.py          #   ★ 横截面面板容器：long 面板 -> [T,F,N] 张量(N>1)，满足 StockData 接口
 │   ├── calculator.py          #   ★ TimeSeries(时序IC/ICIR/NW-t) + CrossSection(横截面IC/RankIC) 双计算器
 │   ├── engine.py              #   SharedContext：按 mode 装配数据+计算器+因子池，随机/变异/交叉表达式
@@ -218,6 +219,25 @@ pkill -f 'uvicorn web.api.main' ; pkill -f 'vite'
 **必需列**：`open / high / low / close / volume`（大小写不敏感，支持 `o/h/l/c/v/price` 等别名）。
 **可选列**：`date`（或用 DataFrame 索引）、`vwap`（缺失时自动用 `(高+低+收)/3` 近似）。
 
+### 5.1.1 导入即校验（防止「导进来却挖不动」）
+
+看板「数据管理」页与 `/api/data/upload` 会在**导入时**用 `single_asset/validate.py` 按挖掘引擎的真实契约体检数据，而不是只检查能否解析。两种口径**分别评估**，返回结构化报告（`usable / errors / warnings / stats`）：
+
+| 检查项 | 级别 | 说明 |
+|---|---|---|
+| 必要列缺失 | 阻断 | 单标的需 OHLCV；横截面另需 `date`/`instrument` |
+| 非数值 / 负价格 / 负成交量 | 阻断 | 文本、空串、千分位符号、价格≤0 会在 `to_numpy(float32)` 崩溃 |
+| 有效行数不足 | 阻断 | 需 > `max_backtrack+max_future`（默认 60+30=90），否则 `n_days<=0` |
+| 收盘价恒定 | 阻断 | 无收益波动，无法算 IC |
+| 横截面标的 < 2 | 阻断 | 无法计算横截面 IC |
+| 样本偏少（<250 行） | 警告 | 能跑但训练/样本外切分后可用样本更少 |
+| OHLC 逻辑异常 / 重复日期 / (date,instrument) 重复 / 面板覆盖率 < 50% | 警告 | 数据质量隐患，影响因子有效性 |
+
+- 两种口径都不可用 → **拒绝导入**（HTTP 400），附诊断报告，坏文件不落盘。
+- 至少一种可用 → 导入成功并展示报告，给出推荐口径（`single`/`cross`/两者皆可）。
+- 对已上传/示例数据可随时点文件行的盾牌图标校验，或调用 `GET /api/data/validate?name=&mode=auto|single|cross`。
+- 列名别名表集中在 `data.py` 的 `COLUMN_ALIASES`，读取、面板、校验三处共用，规则不会漂移。
+
 ### 5.2 适用标的
 
 同一套代码适用于**股票 / 期货 / ETF / 加密货币**，只需把对应行情存成上述格式：
@@ -311,7 +331,7 @@ PYTHONPATH=. python -m single_asset.train --data <数据.csv> \
 
 | 顺序 | 页面 | 路由 | 功能 |
 |---|---|---|---|
-| ① | 数据管理 | `/data` | 上传 / 生成 / 预览 OHLCV（CSV/Parquet） |
+| ① | 数据管理 | `/data` | 上传 / 生成 / 预览 OHLCV（CSV/Parquet）；导入即校验能否挖掘，单标的/横截面双口径体检报告 |
 | ② | 全局配置 | `/settings` | 设置算子、时间窗、常数、奖励等全局参数与依赖状态 |
 | ③ | 因子挖掘 | `/mining` | 选择 7 种方法之一（含 Alpha158 与 Alpha158+LightGBM 基线）、配置全部超参、启动/停止训练、看实时进度日志 |
 | ④ | 因子池 | `/pool` | 查看挖掘产出的因子、权重、IC 表现 |
@@ -327,7 +347,7 @@ PYTHONPATH=. python -m single_asset.train --data <数据.csv> \
 | 系统 | `/api/health`、`/api/catalog`、`/api/system/status` | 健康检查、能力目录、依赖/GPU 状态 |
 | 配置 | `/api/config`、`/api/config/reset` | 读取 / 保存 / 重置全局配置 |
 | 表达式 | `/api/expression/parse`、`/api/expression/evaluate` | 解析、求时序 IC/ICIR/IC 序列 |
-| 数据 | `/api/data/list`、`/api/data/upload`、`/api/data/generate`、`/api/data/preview` | 数据管理 |
+| 数据 | `/api/data/list`、`/api/data/upload`、`/api/data/generate`、`/api/data/preview`、`/api/data/validate` | 数据管理；`upload` 不合格返回 400+报告，`validate` 对已有数据体检（`mode=auto\|single\|cross`） |
 | 训练 | `/api/train/start`、`/api/train/list`、`/api/train/status/{id}`、`/api/train/stop/{id}` | 异步子进程训练 + 进度日志（支持 `dry_run` 查看命令） |
 | 因子池 | `/api/pool/list`、`/api/pool/detail` | 因子池列表与明细 |
 | 回测 | `/api/backtest/run` | 单标的择时回测 |

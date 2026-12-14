@@ -24,23 +24,29 @@ from alphagen_qlib.stock_data import FeatureType  # 复用同一个枚举，特�
 
 DEFAULT_FEATURES = list(FeatureType)  # [OPEN, CLOSE, HIGH, LOW, VOLUME, VWAP]
 
+# 列名别名表（单一真相源）：data / panel_data / validate 三处共用，避免规则漂移。
+COLUMN_ALIASES = {
+    "date": "date", "datetime": "date", "time": "date", "timestamp": "date",
+    "open": "open", "o": "open",
+    "high": "high", "h": "high",
+    "low": "low", "l": "low",
+    "close": "close", "c": "close", "price": "close",
+    "volume": "volume", "vol": "volume", "v": "volume",
+    "vwap": "vwap",
+    # 横截面标的列别名
+    "instrument": "instrument", "symbol": "instrument", "ticker": "instrument",
+    "code": "instrument", "asset": "instrument",
+}
+# 单标的与横截面都必需的 OHLCV 列
+REQUIRED_OHLCV = {"open", "high", "low", "close", "volume"}
+
 
 def _normalize_columns(df: pd.DataFrame) -> pd.DataFrame:
     """统一列名为小写，并兼容常见别名。"""
     df = df.copy()
     df.columns = [str(c).strip().lower() for c in df.columns]
-    rename = {
-        "date": "date", "datetime": "date", "time": "date", "timestamp": "date",
-        "open": "open", "o": "open",
-        "high": "high", "h": "high",
-        "low": "low", "l": "low",
-        "close": "close", "c": "close", "price": "close",
-        "volume": "volume", "vol": "volume", "v": "volume",
-        "vwap": "vwap",
-    }
-    df = df.rename(columns={c: rename[c] for c in df.columns if c in rename})
-    need = {"open", "high", "low", "close", "volume"}
-    missing = need - set(df.columns)
+    df = df.rename(columns={c: COLUMN_ALIASES[c] for c in df.columns if c in COLUMN_ALIASES})
+    missing = REQUIRED_OHLCV - set(df.columns)
     if missing:
         raise ValueError(f"CSV 缺少必要列: {missing}；现有列: {list(df.columns)}")
     # VWAP 缺失时用典型价近似（(H+L+C)/3），也可自行填真实成交额/成交量

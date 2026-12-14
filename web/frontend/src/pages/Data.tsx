@@ -1,12 +1,34 @@
 import * as React from "react"
-import { Database, FileSpreadsheet, Eye, Sparkles, RefreshCw } from "lucide-react"
+import {
+  Database, FileSpreadsheet, Eye, Sparkles, RefreshCw, ShieldCheck,
+  ShieldAlert, AlertTriangle, Check, X, Loader2, ChevronDown, ChevronUp,
+} from "lucide-react"
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
+import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select"
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table"
 import { api, type Catalog, type ParamDef } from "@/lib/api"
+import { cn } from "@/lib/utils"
+
+type ModeReport = {
+  usable: boolean
+  errors: string[]
+  warnings: string[]
+  stats: Record<string, any>
+}
+type ValidateReport = {
+  ok: boolean
+  usable_modes: string[]
+  recommend: string
+  rows: number
+  columns: string[]
+  summary: string
+  single: ModeReport
+  cross: ModeReport
+}
 
 export default function Data() {
   const [items, setItems] = React.useState<any[]>([])
@@ -15,6 +37,9 @@ export default function Data() {
   const [catalog, setCatalog] = React.useState<Catalog | null>(null)
   const [gen, setGen] = React.useState<Record<string, any>>({})
   const [busy, setBusy] = React.useState(false)
+  const [validating, setValidating] = React.useState<string>("")
+  const [report, setReport] = React.useState<{ name: string; data: ValidateReport } | null>(null)
+  const [uploadErr, setUploadErr] = React.useState<string>("")
   const fileRef = React.useRef<HTMLInputElement>(null)
 
   const load = React.useCallback(() => api.dataList().then((d) => setItems(d.items || [])).catch(() => {}), [])
@@ -29,13 +54,26 @@ export default function Data() {
   }, [load])
 
   async function upload(file: File) {
-    setBusy(true)
-    try { await api.uploadData(file); load() } finally { setBusy(false) }
+    setBusy(true); setUploadErr(""); setReport(null)
+    try {
+      const d = await api.uploadData(file)
+      setReport({ name: d.name, data: d.report })
+      load()
+    } catch (e: any) {
+      setUploadErr(e.message || "上传失败")
+      if (e.report) setReport({ name: file.name, data: e.report })
+    } finally { setBusy(false) }
   }
 
   async function generate() {
-    setBusy(true)
-    try { await api.generateData(gen); load() } finally { setBusy(false) }
+    setBusy(true); setUploadErr("")
+    try {
+      const d = await api.generateData(gen)
+      setReport({ name: d.name, data: d.report })
+      load()
+    } catch (e: any) {
+      setUploadErr(e.message || "生成失败")
+    } finally { setBusy(false) }
   }
 
   async function showPreview(name: string) {
@@ -44,13 +82,23 @@ export default function Data() {
     setPreview(d)
   }
 
+  async function validate(name: string) {
+    setValidating(name); setUploadErr("")
+    try {
+      const d = await api.validateData(name, "auto")
+      setReport({ name: d.name, data: d.report })
+    } catch (e: any) {
+      setUploadErr(e.message || "校验失败")
+    } finally { setValidating("") }
+  }
+
   return (
     <div className="grid gap-4 lg:grid-cols-12">
       <div className="space-y-4 lg:col-span-5">
         <Card>
           <CardHeader>
             <CardTitle className="text-base">数据文件</CardTitle>
-            <CardDescription>支持 CSV / Parquet / Feather</CardDescription>
+            <CardDescription>支持 CSV / Parquet / Feather · 导入即校验能否挖掘</CardDescription>
           </CardHeader>
           <CardContent>
             <div className="space-y-2">
@@ -61,6 +109,9 @@ export default function Data() {
                     <p className="truncate font-mono text-xs font-medium">{it.name}</p>
                     <p className="text-[10px] text-muted-foreground">{it.size_kb} KB · {it.source}</p>
                   </div>
+                  <Button variant="ghost" size="icon" onClick={() => validate(it.name)} title="校验能否挖掘" disabled={validating === it.name}>
+                    {validating === it.name ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
+                  </Button>
                   <Button variant="ghost" size="icon" onClick={() => showPreview(it.name)} title="预览"><Eye className="h-4 w-4" /></Button>
                 </div>
               ))}
@@ -72,7 +123,7 @@ export default function Data() {
         <Card>
           <CardHeader>
             <CardTitle className="text-base">上传数据</CardTitle>
-            <CardDescription>需含 date/open/high/low/close/volume 列</CardDescription>
+            <CardDescription>需含 date/open/high/low/close/volume 列；横截面另需 instrument 列</CardDescription>
           </CardHeader>
           <CardContent>
             <input ref={fileRef} type="file" accept=".csv,.parquet,.pq,.feather,.ft,.gz" className="hidden" onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
@@ -84,6 +135,11 @@ export default function Data() {
               <p className="text-sm font-medium">{busy ? "处理中…" : "点击选择文件"}</p>
               <p className="text-xs text-muted-foreground">CSV / Parquet / Feather · 列名大小写自动归一</p>
             </button>
+            {uploadErr && (
+              <div className="mt-3 flex items-start gap-2 rounded-md bg-red-50 p-2.5 text-xs text-red-700">
+                <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" /><span>{uploadErr}</span>
+              </div>
+            )}
           </CardContent>
         </Card>
 
@@ -121,8 +177,11 @@ export default function Data() {
         </Card>
       </div>
 
-      <div className="lg:col-span-7">
-        <Card className="h-full">
+      <div className="space-y-4 lg:col-span-7">
+        {/* 校验报告 */}
+        {report && <ValidationCard name={report.name} report={report.data} />}
+
+        <Card>
           <CardHeader className="flex flex-row items-center justify-between">
             <div>
               <CardTitle className="text-base">数据预览</CardTitle>
@@ -145,7 +204,7 @@ export default function Data() {
                 </Table>
               </div>
             ) : (
-              <div className="flex flex-col items-center justify-center py-24 text-center">
+              <div className="flex flex-col items-center justify-center py-16 text-center">
                 <Database className="h-10 w-10 text-muted-foreground" />
                 <p className="mt-3 text-sm font-medium">点击上方数据文件的预览按钮</p>
                 <p className="mt-1 text-xs text-muted-foreground">表格将在此显示</p>
@@ -155,5 +214,69 @@ export default function Data() {
         </Card>
       </div>
     </div>
+  )
+}
+
+function ModeBlock({ title, rep, bad }: { title: string; rep: ModeReport | undefined; bad: boolean }) {
+  const [open, setOpen] = React.useState(false)
+  if (!rep) return null
+  const hasIssues = rep.errors.length > 0 || rep.warnings.length > 0
+  return (
+    <div className={cn("rounded-lg border", rep.usable ? "border-emerald-200 bg-emerald-50/50" : "border-red-200 bg-red-50/50")}>
+      <button onClick={() => setOpen((o) => !o)} className="flex w-full items-center gap-2 p-2.5 text-left">
+        {rep.usable ? <Check className="h-4 w-4 text-emerald-600" /> : <X className="h-4 w-4 text-red-600" />}
+        <span className="text-xs font-semibold">{title}</span>
+        <Badge variant={rep.usable ? "success" : "destructive"} className="text-[10px]">{rep.usable ? "可用" : "不可用"}</Badge>
+        {hasIssues && <span className="text-[10px] text-muted-foreground">{rep.errors.length} 错误 / {rep.warnings.length} 警告</span>}
+        <span className="ml-auto">{open ? <ChevronUp className="h-3.5 w-3.5 text-muted-foreground" /> : <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />}</span>
+      </button>
+      {open && (
+        <div className="space-y-1.5 border-t px-3 py-2.5 text-xs">
+          {rep.errors.map((e, i) => (
+            <div key={"e" + i} className="flex items-start gap-1.5 text-red-700"><X className="mt-0.5 h-3.5 w-3.5 shrink-0" /><span className="break-all">{e}</span></div>
+          ))}
+          {rep.warnings.map((w, i) => (
+            <div key={"w" + i} className="flex items-start gap-1.5 text-amber-700"><AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" /><span className="break-all">{w}</span></div>
+          ))}
+          {!hasIssues && <p className="text-emerald-700">数据符合挖掘要求，无问题。</p>}
+          {rep.stats && Object.keys(rep.stats).length > 0 && (
+            <div className="mt-2 flex flex-wrap gap-1.5 border-t pt-2">
+              {Object.entries(rep.stats).slice(0, 8).map(([k, v]) => (
+                <span key={k} className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">{k}={String(v)}</span>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function ValidationCard({ name, report }: { name: string; report: ValidateReport }) {
+  if (!report) return null
+  const ok = !!report.ok
+  const modeLabel: Record<string, string> = { single: "单标的", cross: "横截面", both: "两者皆可", none: "不可用" }
+  return (
+    <Card>
+      <CardHeader className="flex flex-row items-center justify-between">
+        <div className="flex items-center gap-2">
+          {ok ? <ShieldCheck className="h-5 w-5 text-emerald-600" /> : <ShieldAlert className="h-5 w-5 text-red-600" />}
+          <div>
+            <CardTitle className="text-base">导入校验报告</CardTitle>
+            <CardDescription className="font-mono">{name} · {report.rows} 行 · {report.columns?.length || 0} 列</CardDescription>
+          </div>
+        </div>
+        <Badge variant={ok ? "success" : "destructive"}>
+          {ok ? `推荐：${modeLabel[report.recommend] || report.recommend}` : "不可挖掘"}
+        </Badge>
+      </CardHeader>
+      <CardContent className="space-y-2.5">
+        <div className={cn("rounded-md p-2.5 text-xs", ok ? "bg-emerald-50 text-emerald-800" : "bg-red-50 text-red-800")}>
+          {report.summary}
+        </div>
+        <ModeBlock title="单标的口径（时序 IC）" rep={report.single} bad={false} />
+        <ModeBlock title="横截面口径（long 面板 IC）" rep={report.cross} bad={false} />
+      </CardContent>
+    </Card>
   )
 }

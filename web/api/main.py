@@ -330,21 +330,75 @@ def data_list():
     return {"items": items}
 
 
+def _validate_uploaded(df) -> Dict[str, Any]:
+    """对上传数据做导入校验，返回结构化报告（两种口径双评）。"""
+    from single_asset.validate import validate_frame
+    return validate_frame(df)
+
+
 @app.post("/api/data/upload")
 async def data_upload(file: UploadFile = File(...)):
     safe = Path(file.filename or "upload.csv").name
     dest = DATA_DIR / safe
     content = await file.read()
-    with open(dest, "wb") as f:
+    # 先写临时文件再校验，避免污染正式目录
+    tmp = DATA_DIR / ("__uploading__" + safe)
+    with open(tmp, "wb") as f:
         f.write(content)
-    # 校验能否读取
     try:
         from single_asset.data import read_frame
-        df = read_frame(dest)
-        return {"ok": True, "name": safe, "rows": len(df), "columns": list(df.columns)}
+        df = read_frame(tmp)
     except Exception as ex:
-        dest.unlink(missing_ok=True)
+        tmp.unlink(missing_ok=True)
         raise HTTPException(400, f"文件无法解析为数据表: {ex}")
+
+    report = _validate_uploaded(df)
+    if not report.get("ok"):
+        # 两种口径都不可用：拒绝导入，附诊断报告
+        tmp.unlink(missing_ok=True)
+        raise HTTPException(
+            400,
+            {
+                "detail": "数据校验未通过，已拒绝导入（该数据在挖掘时必然失败）",
+                "report": report,
+            },
+        )
+    # 校验通过：落盘并返回报告（含警告）
+    tmp.replace(dest)
+    return {
+        "ok": True,
+        "name": safe,
+        "rows": len(df),
+        "columns": [str(c) for c in df.columns],
+        "report": report,
+    }
+
+
+@app.get("/api/data/validate")
+def data_validate(name: str = "", mode: str = "auto"):
+    """对已上传 / 示例数据做导入校验。
+
+    mode=auto(默认) 双口径评估；mode=single|cross 只返回指定口径的诊断。
+    """
+    path = _resolve_data_path(name)
+    try:
+        from single_asset.data import read_frame
+        from single_asset.validate import (
+            validate_frame, validate_single, validate_cross,
+        )
+        df = read_frame(path)
+        if mode == "single":
+            return {"ok": True, "name": path.name, "mode": "single",
+                    "result": validate_single(df)}
+        if mode == "cross":
+            return {"ok": True, "name": path.name, "mode": "cross",
+                    "result": validate_cross(df)}
+        return {"ok": True, "name": path.name, "mode": "auto",
+                "report": validate_frame(df)}
+    except HTTPException:
+        raise
+    except Exception as ex:
+        raise HTTPException(400, f"校验失败: {ex}")
 
 
 @app.post("/api/data/generate")
@@ -376,7 +430,9 @@ def data_generate(req: GenerateDataRequest):
             name = name.rsplit(".", 1)[0] + ".csv"
         dest = DATA_DIR / name
         df.to_csv(dest, index=False)
-    return {"ok": True, "name": name, "rows": n, "columns": list(df.columns)}
+    report = _validate_uploaded(df)
+    return {"ok": True, "name": name, "rows": n,
+            "columns": list(df.columns), "report": report}
 
 
 @app.get("/api/data/preview")

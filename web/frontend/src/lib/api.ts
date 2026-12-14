@@ -8,8 +8,22 @@ async function req<T = any>(path: string, options?: RequestInit): Promise<T> {
   })
   if (!res.ok) {
     let msg = res.statusText
-    try { const d = await res.json(); msg = d.detail || d.error || msg } catch {}
-    throw new Error(msg)
+    let report: any = null
+    try {
+      const d = await res.json()
+      // 上传校验失败时 detail 是对象：{ detail, report }
+      if (d && typeof d.detail === "object" && d.detail !== null) {
+        msg = d.detail.detail || msg
+        report = d.detail.report ?? d.report ?? null
+      } else {
+        msg = d.detail || d.error || msg
+        report = d.report ?? null
+      }
+    } catch {}
+    const err: any = new Error(typeof msg === "string" ? msg : res.statusText)
+    err.report = report
+    err.status = res.status
+    throw err
   }
   return res.json()
 }
@@ -38,9 +52,22 @@ export const api = {
     const fd = new FormData()
     fd.append("file", file)
     const res = await fetch(`${BASE}/api/data/upload`, { method: "POST", body: fd })
-    if (!res.ok) throw new Error((await res.json()).detail || "上传失败")
+    if (!res.ok) {
+      let msg = "上传失败", report: any = null
+      try {
+        const d = await res.json()
+        if (d && typeof d.detail === "object" && d.detail !== null) {
+          msg = d.detail.detail || msg
+          report = d.detail.report ?? null
+        } else { msg = d.detail || msg }
+      } catch {}
+      const err: any = new Error(msg); err.report = report; err.status = res.status
+      throw err
+    }
     return res.json()
   },
+  validateData: (name: string, mode: "auto" | "single" | "cross" = "auto") =>
+    req(`/api/data/validate?name=${encodeURIComponent(name)}&mode=${mode}`),
 
   trainStart: (payload: { method: string; params: Record<string, any>; dry_run?: boolean }) =>
     req("/api/train/start", { method: "POST", body: JSON.stringify(payload) }),
