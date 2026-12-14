@@ -1,133 +1,370 @@
-# AlphaGen
+# AlphaGen Studio（中文版）
 
 <p align="center">
     <img src="images/logo.jpg" width=275 />
 </p>
 
-Automatic formulaic alpha generation with reinforcement learning.
+> **一句话介绍**：AlphaGen 是一个「用强化学习自动生成数学公式选股因子（公式化 Alpha）」的开源研究项目。本项目在其之上做了**面向单标的（股票 / 期货 / ETF / 加密货币）的因子挖掘改造**，并配套了一个**前后端分离的可视化看板 AlphaGen Studio**，让零基础用户也能在网页上完成「准备数据 → 配置参数 → 挖掘因子 → 评估 → 回测验证」的完整闭环。
 
-This repository contains the code for our paper *Generating Synergistic Formulaic Alpha Collections via Reinforcement Learning* accepted by [KDD 2023](https://kdd.org/kdd2023/), Applied Data Science (ADS) track, publically available on [ACM DL](https://dl.acm.org/doi/10.1145/3580305.3599831). Some extensions upon this work are also included in this repo.
+本仓库代码源自论文 [*Generating Synergistic Formulaic Alpha Collections via Reinforcement Learning*](https://dl.acm.org/doi/10.1145/3580305.3599831)（KDD 2023 ADS track），并包含后续扩展工作 [HARLA](https://doi.org/10.1007/S11704-025-41061-5)（Frontiers of Computer Science 2026）。
 
-## Repository Structure
+- 原始项目：<https://github.com/ICT-FinD-Lab/alphagen>
+- 本 fork（持续改造版）：<https://github.com/huyonghao/alphagen>
 
-- `/alphagen` contains the basic data structures and the essential modules for starting an alpha mining pipeline;
-- `/alphagen_qlib` contains the qlib-specific APIs for data preparation;
-- `/alphagen_generic` contains data structures and utils designed for our baselines, which basically follow [gplearn](https://github.com/trevorstephens/gplearn) APIs, but with modifications for quant pipeline;
-- `/alphagen_llm` contains LLM client abstractions and a set of prompts useful for LLM-based alpha generation, and also provides some LLM-based automatic iterative alpha-generation routines.
-- `/research` archives the original paper's cross-sectional baselines (`gp.py`, `dso.py`); the vendored third-party source trees (`gplearn/`, `dso/`) were removed to avoid maintenance cost — see [research/README.md](research/README.md);
-- `/single_asset` contains the self-developed single-asset mining engine (GP / DSO / LLM / HARLA / RL) used by the main pipeline, with no third-party symbolic-regression dependency;
-- `/scripts` contains several scripts for running the experiments.
+> **重要维护约定**：本项目以本 README 为**唯一权威总入口**。任何对项目功能、参数、目录、依赖、API 的调整，都**必须同步更新本 README**（详见文末「维护约定」章节）。
 
-## Result Reproduction
+---
 
-Note that you can either use our builtin alpha calculation pipeline (see Choice 1), or implement an adapter to your own pipeline (see Choice 2).
+## 目录
 
-### Choice 1: Stock data preparation
+1. [这个改造版做了什么](#1-这个改造版做了什么)
+2. [核心概念速览（大白话）](#2-核心概念速览大白话)
+3. [目录结构全览](#3-目录结构全览)
+4. [快速开始](#4-快速开始)
+5. [数据来源与格式](#5-数据来源与格式)
+6. [五种因子挖掘方法](#6-五种因子挖掘方法)
+7. [强化学习「换脑子」](#7-强化学习换脑子)
+8. [Web 看板 AlphaGen Studio](#8-web-看板-alphagen-studio)
+9. [配置体系与参数生效链路](#9-配置体系与参数生效链路)
+10. [回测](#10-回测)
+11. [研究存档与第三方源码清理](#11-研究存档与第三方源码清理)
+12. [依赖说明](#12-依赖说明)
+13. [文档导航](#13-文档导航)
+14. [引用与致谢](#14-引用与致谢)
+15. [维护约定](#15-维护约定)
 
-Builtin pipeline requires Qlib library and local-storaged stock data.
+---
 
-- READ THIS! We need some of the metadata (but not the actual stock price/volume data) given by Qlib, so follow the data preparing process in [Qlib](https://github.com/microsoft/qlib#data-preparation) first.
-- The actual stock data we use are retrieved from [baostock](http://baostock.com/baostock/index.php/%E9%A6%96%E9%A1%B5), due to concerns on the timeliness and truthfulness of the data source used by Qlib.
-- The data can be downloaded by running the script `data_collection/fetch_baostock_data.py`. The newly downloaded data is saved into `~/.qlib/qlib_data/cn_data_baostock_fwdadj` by default. This path can be customized to fit your specific needs, but make sure to use the correct path when loading the data (In `alphagen_qlib/stock_data.py`, function `StockData._init_qlib`, the path should be passed to qlib with `qlib.init(provider_uri=path)`).
+## 1. 这个改造版做了什么
 
-### Choice 2: Adapt to external pipelines
+原版 AlphaGen 面向**横截面选股**：在某一交易日，把全市场股票按因子值排序，评价因子能否区分「未来涨得多」与「涨得少」的股票（横截面 IC）。这套方法依赖 Qlib + 本地全市场行情，门槛高，且无法直接用于单个标的。
 
-Maybe you have better implements of alpha calculation, you can implement an adapter of `alphagen.data.calculator.AlphaCalculator`. The interface is defined as follows:
+本 fork 的核心改造如下：
 
-```python
-class AlphaCalculator(metaclass=ABCMeta):
-    @abstractmethod
-    def calc_single_IC_ret(self, expr: Expression) -> float:
-        'Calculate IC between a single alpha and a predefined target.'
+| 维度 | 原版 AlphaGen | 本改造版 AlphaGen Studio |
+|---|---|---|
+| 挖掘对象 | 全市场股票横截面 | **单个标的**（股票 / 期货 / ETF / 加密） |
+| 数据来源 | Qlib 本地二进制行情 + baostock | **CSV / Parquet / Feather** 单文件 OHLCV |
+| 评价指标 | 横截面 IC / RankIC | **时序 IC / RankIC / ICIR / Newey-West t** |
+| 挖掘方法 | RL（PPO）+ LLM + 外部 GP/DSO 基线 | **5 种方法全部支持单标的**：RL / HARLA / LLM / GP / DSO |
+| 策略网络 | LSTM | **LSTM / Transformer / Decoder 可切换（「换脑子」）** |
+| 使用方式 | Python 脚本命令行 | **命令行 + Web 可视化看板（FastAPI + React）** |
+| 参数调整 | 改代码 / 命令行 | **前端表单可设置全部参数，且真实生效** |
+| 第三方源码 | 仓库内拷贝 gplearn / dso 源码树 | **已删除源码拷贝**，仅保留研究存档，主链路自研 |
 
-    @abstractmethod
-    def calc_single_rIC_ret(self, expr: Expression) -> float:
-        'Calculate Rank IC between a single alpha and a predefined target.'
+**一句话理解改造的关键**：单标的上没有「同一天的横截面」，只有「一条时间轴」。所以把评价口径从「今天因子值高的股票未来是否涨更多」改成「因子值高的那些日子，之后是不是真的涨」——这就是**时序 IC**，是整个改造最关键的一点（实现见 `single_asset/calculator.py`）。
 
-    @abstractmethod
-    def calc_single_all_ret(self, expr: Expression) -> Tuple[float, float]:
-        'Calculate both IC and Rank IC between a single alpha and a predefined target.'
+---
 
-    @abstractmethod
-    def calc_mutual_IC(self, expr1: Expression, expr2: Expression) -> float:
-        'Calculate IC between two alphas.'
+## 2. 核心概念速览（大白话）
 
-    @abstractmethod
-    def calc_pool_IC_ret(self, exprs: List[Expression], weights: List[float]) -> float:
-        'First combine the alphas linearly,'
-        'then Calculate IC between the linear combination and a predefined target.'
+新人不必一开始读懂所有代码，先建立下面这套 mental model（心智模型）：
 
-    @abstractmethod
-    def calc_pool_rIC_ret(self, exprs: List[Expression], weights: List[float]) -> float:
-        'First combine the alphas linearly,'
-        'then Calculate Rank IC between the linear combination and a predefined target.'
+| 概念 | 大白话解释 | 代码位置 |
+|---|---|---|
+| **因子 / Alpha** | 一个能用行情数据算出来的数值信号，用来预测未来涨跌。比如「20 日收益率」就是一个因子 | `alphagen/data/expression.py` |
+| **表达式树** | 把因子写成一棵运算树，例如 `Sub(Div(Ref($close,20),$close),1)` 表示「20 日前收盘价 / 今天收盘价 − 1」 | `alphagen/data/tree.py`、`parser.py` |
+| **算子（Operator）** | 树上的运算节点：`Add/Sub/Mul/Div`、`Ref/Mean/Std/Delta/Corr/EMA` 等 | `alphagen/data/expression.py`、`alphagen/config.py` |
+| **时序 IC** | 因子值序列与「未来收益」序列的相关系数，越高说明因子越有效 | `single_asset/calculator.py` |
+| **因子池（AlphaPool）** | 挖掘过程中保留下来的一批优质因子，用线性组合成一个更强的综合因子，并去冗余（L1 正则 + mutual IC 抑制重复） | `alphagen/models/linear_alpha_pool.py` |
+| **搜索方法** | 在「表达式空间」里找好因子的方式：遗传规划（GP）、束搜索（DSO）、LLM 迭代、强化学习（RL）、混合（HARLA） | `single_asset/all_methods.py`、`single_asset/train.py` |
+| **动作屏蔽（Action Mask）** | 强化学习按前缀语法一步步拼表达式，屏蔽掉不合法的下一步，保证生成的公式一定合法 | `alphagen/rl/env/core.py` |
+| **MaskablePPO** | 带动作屏蔽的 PPO 强化学习算法（来自 sb3_contrib），是原论文的核心 | `single_asset/train.py` |
 
-    @abstractmethod
-    def calc_pool_all_ret(self, exprs: List[Expression], weights: List[float]) -> Tuple[float, float]:
-        'First combine the alphas linearly,'
-        'then Calculate both IC and Rank IC between the linear combination and a predefined target.'
+**全链路闭环**：
+
+```
+数据(CSV/Parquet) → 表达式(算子拼公式) → 时序IC评价 → 因子池(组合+去冗余)
+        ↑                                                        │
+        └──────────── 搜索方法(R GP DSO LLM RL) 根据 IC 反馈不断生成新公式 ─┘
+
+产出因子池 → 表达式实验室复评 → 策略回测验证 → 方法横向对比
 ```
 
-Reminder: the values evaluated from different alphas may have drastically different scales, we recommend that you should normalize them before combination.
+---
 
-### Before running
+## 3. 目录结构全览
 
-All principal components of the single-asset RL experiment are located in [single_asset/train.py](single_asset/train.py); the unified entry points for all five mining methods are in [single_asset/all_methods.py](single_asset/all_methods.py).
+```
+alphagen/
+├── alphagen/                  # 核心库：表达式、算子、解析器、因子池、RL 环境、策略网络
+│   ├── config.py              #   全局常量与算子集合（支持 AG_* 环境变量覆盖）
+│   ├── data/                  #   expression / parser / tree / tokens / calculator
+│   ├── models/                #   alpha_pool / linear_alpha_pool（MseAlphaPool、MeanStdAlphaPool）
+│   ├── rl/                    #   env/core、env/wrapper（动作屏蔽）、policy（LSTM/Transformer/Decoder）
+│   ├── trade/                 #   原论文遗留的交易策略抽象（横截面）
+│   └── utils/                 #   相关性、日志、随机种子、pytorch 工具
+├── single_asset/              # ★ 单标的挖掘核心（自研，主链路）
+│   ├── data.py                #   CSV/Parquet/Feather 读取，单标的数据容器，列名归一化
+│   ├── calculator.py          #   ★ 时序 IC / RankIC / ICIR / Newey-West t 评价体系
+│   ├── engine.py              #   SharedContext：数据+计算器+因子池统一装配，随机/变异/交叉表达式
+│   ├── all_methods.py         #   GP / DSO / LLM / HARLA 四种方法的统一 CLI 入口
+│   ├── train.py               #   ★ 单标的 RL（MaskablePPO）训练入口
+│   └── smoke_test.py          #   最小全链路自检示例
+├── web/                       # ★ 前后端分离可视化看板 AlphaGen Studio
+│   ├── api/                   #   FastAPI 后端
+│   │   ├── main.py            #     所有 REST API（数据/表达式/训练/因子池/回测/对比/配置）
+│   │   ├── catalog.py         #     后端能力目录：把全部可调参数结构化描述给前端
+│   │   ├── config_store.py    #     运行时全局配置持久化（runtime_config.json → AG_* 环境变量）
+│   │   └── demo/              #     示例数据、示例因子池、训练任务日志
+│   ├── frontend/              #   React + Vite + TypeScript + Tailwind + shadcn 前端
+│   │   └── src/pages/         #     8 个页面：总览/数据/配置/挖掘/因子池/实验室/回测/对比
+│   └── start.sh               #   一键启动前后端
+├── research/                  # 原论文横截面基线存档（gp.py / dso.py），非主链路
+├── scripts/                   # 原论文实验脚本（rl.py / llm_only.py / llm_test_validity.py）
+├── alphagen_qlib/             # 原论文 Qlib 数据适配（横截面，主链路已不依赖）
+├── alphagen_llm/              # LLM 客户端抽象与提示词（原论文遗留）
+├── alphagen_generic/          # 原论文基线数据结构（近似 gplearn API，遗留）
+├── data_collection/           # 下载 baostock 数据脚本（原论文遗留）
+├── docs/                      # 全套中文 HTML 文档（项目分析、改造指南、教学指南、审计报告等）
+├── backtest.py / trade_decision.py  # 基于 Qlib 的横截面回测示例（实验性）
+├── requirements.txt           # Python 依赖（全部更新到 Python 3.11 可用最新版）
+└── README.md                  # 本文档（项目唯一权威总入口）
+```
 
-These parameters may help you build an `AlphaCalculator`:
+---
 
-- instruments (Set of instruments)
-- start_time & end_time (Data range for each dataset)
-- target (Target stock trend, e.g., 20d return rate)
+## 4. 快速开始
 
-These parameters will define a RL run:
+### 4.1 环境要求
 
-- batch_size (PPO batch size)
-- features_extractor_kwargs (Arguments for LSTM shared net)
-- device (PyTorch device)
-- save_path (Path for checkpoints)
-- tensorboard_log (Path for TensorBoard)
+- Python **3.11**（numpy 锁定 2.4.6；绝对最新版 numpy 2.5.5 要求 Python ≥ 3.12）
+- Node.js 22 + pnpm（仅前端看板需要）
 
-### Run the experiments
-
-Please run the individual scripts at the root directory of this project as modules, i.e. `python -m scripts.NAME ARGS...`.
-Use `python -m scripts.NAME -h` for information on the arguments.
-
-- `scripts/rl.py`: Main experiments of AlphaGen/HARLA
-- `scripts/llm_only.py`: Alpha generator based solely on iterative interactions with an LLM.
-- `scripts/llm_test_validity.py`: Tests on how the system prompt affects the valid alpha rate of an LLM.
-
-### After running
-
-- Model checkpoints and alpha pools are located in `save_path`;
-    - The model is compatiable with [stable-baselines3](https://github.com/DLR-RM/stable-baselines3)
-    - Alpha pools are formatted in human-readable JSON.
-- Tensorboard logs are located in `tensorboard_log`.
-
-## Baselines
-
-The primary baselines are now **self-developed** in `single_asset/all_methods.py` and need no third-party symbolic-regression library:
+### 4.2 安装
 
 ```bash
-python -m single_asset.all_methods --method gp     # Genetic Programming
-python -m single_asset.all_methods --method dso    # Deep symbolic regression (beam search)
+cd alphagen
+pip install -r requirements.txt
 ```
 
-The original paper's cross-sectional baselines are archived under [`research/`](research/README.md):
+### 4.3 方式一：命令行挖掘（最快上手）
 
-### GP-based methods
+```bash
+# 先跑最小全链路自检，确认环境 OK
+PYTHONPATH=. python -m single_asset.smoke_test
 
-[gplearn](https://github.com/trevorstephens/gplearn) implements Genetic Programming for symbolic regression. The original baseline script is archived at [`research/gp.py`](research/gp.py) and uses the official PyPI package (`gplearn==0.4.3`); the in-repo modified source tree was removed.
+# 五种方法（共用一套数据/时序IC/因子池），任选其一
+python -m single_asset.all_methods --method gp   --data <你的数据.csv> --steps 2000
+python -m single_asset.all_methods --method dso  --data <你的数据.csv> --steps 2000
+python -m single_asset.all_methods --method llm  --data <你的数据.csv> --steps 2000
+python -m single_asset.all_methods --method harla --data <你的数据.csv> --steps 2000
 
-### Deep Symbolic Regression
+# 单标的强化学习（MaskablePPO，最优化路径，支持换脑子）
+PYTHONPATH=. python -m single_asset.train --data <你的数据.csv> --target_horizon 5 \
+    --policy lstm --steps 100000
+```
 
-[DSO](https://github.com/brendenpetersen/deep-symbolic-optimization) is a deep learning framework for symbolic optimization. The original baseline script is archived at [`research/dso.py`](research/dso.py); because upstream is pinned to `tensorflow==1.14` / Python ≤3.7, it requires an isolated Python 3.8 environment. The in-repo source tree was removed.
+查看全部参数：`python -m single_asset.all_methods -h`、`PYTHONPATH=. python -m single_asset.train --help`。
 
-## Trading (Experimental)
+### 4.4 方式二：Web 看板（推荐新人）
 
-We implemented some trading strategies based on Qlib. See [backtest.py](backtest.py) and [trade_decision.py](trade_decision.py) for demos.
+```bash
+# 一键启动：后端 http://localhost:8000，前端 http://localhost:5173
+bash web/start.sh
+```
 
-## Citing our work
+浏览器打开 <http://localhost:5173>。后端 API 文档在 <http://localhost:8000/docs>。
+
+如果没有数据，可在看板「数据管理」页用**几何布朗运动**一键生成示例 OHLCV（CSV/Parquet），或直接点挖掘使用内置示例数据。
+
+停止服务：
+
+```bash
+pkill -f 'uvicorn web.api.main' ; pkill -f 'vite'
+```
+
+### 4.5 产物位置
+
+- 因子池 JSON：`--save_dir` 指定目录（默认 `./out/single_asset/`），命令行方法输出 `<method>_pool.json`，RL 方法每个 checkpoint 保存一份 `_pool.json`
+- RL 模型 checkpoint：与因子池同目录，兼容 stable-baselines3
+- 看板任务日志：`web/api/demo/tasks/<task_id>.log`
+
+---
+
+## 5. 数据来源与格式
+
+### 5.1 文件格式
+
+`single_asset/data.py` 的 `read_frame()` 按扩展名自动识别：
+
+| 格式 | 扩展名 | 说明 |
+|---|---|---|
+| CSV | `.csv` / `.csv.gz` / `.txt` | 最常用 |
+| Parquet | `.parquet` / `.pq` | 列式存储，需 pyarrow |
+| Feather | `.feather` / `.ft` | 需 pyarrow |
+
+**必需列**：`open / high / low / close / volume`（大小写不敏感，支持 `o/h/l/c/v/price` 等别名）。
+**可选列**：`date`（或用 DataFrame 索引）、`vwap`（缺失时自动用 `(高+低+收)/3` 近似）。
+
+### 5.2 适用标的
+
+同一套代码适用于**股票 / 期货 / ETF / 加密货币**，只需把对应行情存成上述格式：
+
+- A 股股票 / ETF：`akshare` 的 `stock_zh_a_hist(symbol, adjust="hfq")`
+- 美股：`yfinance.download(ticker)`
+- 国内期货：`akshare` 期货日线接口（需自行拼接连续合约）
+- 加密货币：`ccxt` 的 `exchange.fetch_ohlcv(symbol, timeframe)`
+
+### 5.3 关键参数
+
+- `target_horizon`：预测未来 N 根 K 线的收益（日线 5 ≈ 1 周，加密可更长）。目标定义为 `Ref(close, -h) / close - 1`。
+- `max_backtrack_days`：计算滚动因子时额外向前取的历史天数（默认 60），避免开头出现 NaN。
+- 训练 / 样本外按**时间**切分（`train_end` / `oos_start`），不能随机切分——这是时序任务的基本原则。留空时自动按 80/20 切分。
+
+---
+
+## 6. 五种因子挖掘方法
+
+所有方法**评价与入池完全一致**：`SharedContext.evaluate()` → 因子池 `try_new_expr()`，差别只在「如何生成候选表达式」。
+
+| 方法 | key | 核心思路 | 入口 | 适合场景 |
+|---|---|---|---|---|
+| **单标的 RL（推荐）** | `single_asset_rl` | MaskablePPO 交互式一步步拼表达式，IC 作奖励 | `single_asset.train` | 追求最优、可换网络结构 |
+| **HARLA** | `rl_harla` | 轻量随机策略探索 + 周期性「改写最差因子」 | `all_methods --method harla` | RL 探索 + LLM 式干预 |
+| **纯 LLM 迭代** | `llm_only` | 让大模型周期性提议/改写因子；无 API key 时用内置启发式提案器 | `all_methods --method llm` | 结合大模型先验 |
+| **遗传规划 GP** | `gp` | 种群 + 锦标赛选择 + 交叉 + 变异，IC 绝对值作适应度 | `all_methods --method gp` | 快、简单基线 |
+| **深度符号回归 DSO** | `dso` | 优先队列贪心束搜索，逐步扩展表达式树 | `all_methods --method dso` | 贪心符号搜索基线 |
+
+- **GP / DSO / LLM / HARLA 的共同参数**：`data`、`target_horizon`、`pool_capacity`、`steps`、`train_end`、`oos_start`、`seed`、`rank_ic` 等（见 `SINGLE_ASSET_CORE`）。
+- **LLM 方法**：配置 `--llm_api_base` / `--llm_api_key` / `--llm_model` 走真实 OpenAI 兼容接口（key 通过环境变量 `AG_LLM_API_KEY` 安全注入）；不配置则用内置启发式提案器，无需外网。
+- **所有方法的全部参数**都可在 Web 看板「因子挖掘」页设置，由 `web/api/catalog.py` 结构化描述、后端动态生成命令行。
+
+---
+
+## 7. 强化学习「换脑子」
+
+RL 方法支持替换 PPO 的**特征提取网络**（俗称「换脑子」），三种结构共用同一套动作屏蔽、因子池和 PPO 逻辑，只换网络结构：
+
+| policy | 结构 | 特点 | 可调参数 |
+|---|---|---|---|
+| `lstm`（默认） | LSTM 循环网络 | 参数少、训练快，内置时序归纳偏置 | `n_layers`、`d_model`、`dropout` |
+| `transformer` | Transformer 编码器 | 自注意力捕捉长程依赖，表达力强但更吃数据 | `n_layers`、`d_model`、`n_head`、`d_ffn`、`dropout` |
+| `decoder` | Transformer 解码器式编码器 | 另一种注意力结构，可做对比实验 | 同上 |
+
+```bash
+PYTHONPATH=. python -m single_asset.train --data <数据.csv> \
+    --policy transformer --d_model 128 --n_head 4 --d_ffn 256 --steps 100000
+```
+
+> 约束：选 `transformer` / `decoder` 时，`d_model` 必须能被 `n_head` 整除（多头注意力要求），否则会直接报错提示。
+> 实现：`alphagen/rl/policy.py` 的 `build_features_extractor()` 工厂 + `POLICY_NETWORKS` 注册表。
+
+---
+
+## 8. Web 看板 AlphaGen Studio
+
+### 8.1 技术栈
+
+- **后端**：FastAPI + Uvicorn + Pydantic，把所有后端能力暴露为 REST API
+- **前端**：React 19 + Vite 8 + TypeScript 7 + Tailwind 4 + shadcn/ui + shadcn-dashboard-01 风格 + Recharts 图表
+- **架构**：前后端分离；生产构建后 FastAPI 直接托管前端静态资源，并做 SPA fallback（子路由刷新不 404）
+
+### 8.2 八个页面（按「架构闭环」顺序组织侧边栏）
+
+| 顺序 | 页面 | 路由 | 功能 |
+|---|---|---|---|
+| ① | 数据管理 | `/data` | 上传 / 生成 / 预览 OHLCV（CSV/Parquet） |
+| ② | 全局配置 | `/settings` | 设置算子、时间窗、常数、奖励等全局参数与依赖状态 |
+| ③ | 因子挖掘 | `/mining` | 选择 5 种方法之一、配置全部超参、启动/停止训练、看实时进度日志 |
+| ④ | 因子池 | `/pool` | 查看挖掘产出的因子、权重、IC 表现 |
+| ⑤ | 表达式实验室 | `/expression` | 手写/载入表达式、语法校验、实时 IC/ICIR/IC 曲线分析 |
+| ⑥ | 策略回测 | `/backtest` | 用因子跑择时回测，看净值曲线与夏普/回撤等指标 |
+| ⑦ | 方法对比 | `/compare` | 五种方法的特性与参考指标横向对比 |
+| — | 总览 | `/` | 全局状态、依赖版本、GPU、近期任务 |
+
+### 8.3 主要 API
+
+| 分组 | 端点 | 说明 |
+|---|---|---|
+| 系统 | `/api/health`、`/api/catalog`、`/api/system/status` | 健康检查、能力目录、依赖/GPU 状态 |
+| 配置 | `/api/config`、`/api/config/reset` | 读取 / 保存 / 重置全局配置 |
+| 表达式 | `/api/expression/parse`、`/api/expression/evaluate` | 解析、求时序 IC/ICIR/IC 序列 |
+| 数据 | `/api/data/list`、`/api/data/upload`、`/api/data/generate`、`/api/data/preview` | 数据管理 |
+| 训练 | `/api/train/start`、`/api/train/list`、`/api/train/status/{id}`、`/api/train/stop/{id}` | 异步子进程训练 + 进度日志（支持 `dry_run` 查看命令） |
+| 因子池 | `/api/pool/list`、`/api/pool/detail` | 因子池列表与明细 |
+| 回测 | `/api/backtest/run` | 单标的择时回测 |
+| 对比 | `/api/methods/compare` | 方法对比 |
+
+> 设计要点：训练任务在**独立子进程**中运行，后端用线程实时读日志、解析进度；失败时从日志尾部提取真正的异常行，而不是无用的「exit code」。前端的全部表单项由 `catalog.py` 驱动，后端新增参数会自动出现在前端。
+
+---
+
+## 9. 配置体系与参数生效链路
+
+这是「前端设置真实生效」的核心机制，分两层：
+
+### 9.1 全局配置（Settings 页）
+
+```
+前端 Settings 保存
+   → web/api/config_store.py 写入 runtime_config.json
+   → apply_to_env() 注入 AG_* 环境变量（主进程 + 训练子进程）
+   → alphagen/config.py 读取 AG_* 常量（算子、时间窗、常数、奖励、最大长度等）
+   → 训练子进程真正使用新配置
+```
+
+可配置项（`config_store.SCHEMA`）：`MAX_EXPR_LENGTH`、`MAX_EPISODE_LENGTH`、`DELTA_TIMES`、`CONSTANTS`、`REWARD_PER_STEP`、`OPERATORS`。未设置环境变量时退化为原论文默认值，保证向后兼容。
+
+### 9.2 方法参数（Mining 页）
+
+`catalog.py` 把每个方法的所有参数结构化描述（key / 类型 / 默认值 / 范围 / 说明），前端据此动态渲染表单；后端 `main.py` 的 `_build_command()` 把表单值转成命令行参数（API key 等关键信息走环境变量，不进命令行明文）。
+
+> 结论：**后端暴露的每一个可调参数，前端都能设置，且都真实传到训练进程**。这是经过「前后端功能覆盖审查」和「全参数前端可配置改造」两轮审计保证的。
+
+---
+
+## 10. 回测
+
+1. **Web 看板 / 单标的择时**（`web/api/main.py` 的 `/api/backtest/run`）：信号 = 表达式值 → z-score 截断 → tanh 映射成 [-1,1] 仓位 → 扣双边手续费 → 输出净值曲线、夏普、年化收益、最大回撤、胜率。适合单标的快速验证。
+2. **Qlib 多股票回测**（实验性，`backtest.py` + `alphagen/trade/strategy.py`）：TopkDropout 策略，需本地 Qlib 全市场数据，属遗留横截面能力。
+
+---
+
+## 11. 研究存档与第三方源码清理
+
+原论文的两个横截面基线（GP、DSO）曾把第三方源码（`gplearn/`、`dso/`）直接拷贝进仓库，维护成本高。本项目做了如下处理：
+
+- **删除源码拷贝**：仓库内不再保留 `gplearn/`、`dso/` 目录。
+- **保留研究存档**：原脚本移到 `research/gp.py`、`research/dso.py`，仅供算法对照，不参与主链路。
+  - `gp.py` 改用 PyPI 官方 `gplearn==0.4.3`。
+  - `dso.py` 因上游死绑 `tensorflow==1.14` / Python ≤ 3.7，无法在当前环境运行，保留源码作存档。
+- **主链路自研**：日常用的 GP / DSO 由 `single_asset/all_methods.py` 自研实现（`run_gp` / `run_dso`），无需任何第三方符号回归库、无需 Qlib。
+- 相关排查过程见 `docs/AlphaGen第三方源码入库排查报告.html`、`docs/AlphaGen自研代码第三方库替代排查报告.html`。
+
+---
+
+## 12. 依赖说明
+
+- 全部 Python 依赖更新至 Python 3.11 下可用的最新版（查询日期 2026-12-13），详见 `requirements.txt`。
+- 核心 RL 已从 `gym` 迁移到 `gymnasium`；`gym==0.26.2` 仅为遗留 DSO 脚本保留。
+- `numpy==2.4.6`：因绝对最新版 2.5.5 要求 Python ≥ 3.12，故锁定 3.11 可用最高版。
+- 可选 / 遗留依赖（横截面脚本、LLM 旧客户端所需）在 `requirements.txt` 中以注释列出，主链路（单标的 + Web）不需要。
+- 前端依赖版本见 `web/frontend/package.json`，均为各包最新稳定版；构建脚本白名单在 `pnpm-workspace.yaml` 配置。
+
+---
+
+## 13. 文档导航
+
+`docs/` 目录下提供了全套中文 HTML 文档，按阅读顺序：
+
+| 文档 | 用途 |
+|---|---|
+| `AlphaGen项目分析.html` | 原项目大白话分析 + 流程图（入门） |
+| `AlphaGen单标的改造指南.html` | 从横截面到单标的设计与改动 |
+| `AlphaGen新手完全指南.html` | ★ 零基础教学：手绘全链路流程图 + 代码级逐层讲解 |
+| `AlphaGen前后端功能覆盖审查.html` | 前后端功能对齐审计 |
+| `AlphaGen全参数前端可配置改造.html` | 全参数可配置改造说明 |
+| `AlphaGen全方法单标的支持改造.html` | 五种方法支持单标的说明 |
+| `AlphaGen依赖全量升级报告.html` | 依赖升级明细 |
+| `AlphaGen第三方源码入库排查报告.html` / `AlphaGen第三方依赖盘点与精简建议.html` / `AlphaGen自研代码第三方库替代排查报告.html` | 源码清理与精简相关 |
+| `AlphaGen持续迭代审计报告.html` | 8 轮持续迭代批次的问题与修复记录 |
+
+另有工作区根目录的三份历史分析文档（`AlphaGen项目分析.html`、`AlphaGen单标的改造指南.html`、`AlphaGen前后端功能覆盖审查.html`），内容与 `docs/` 中对应文档一致。
+
+---
+
+## 14. 引用与致谢
 
 ```bibtex
 @inproceedings{alphagen,
@@ -144,31 +381,24 @@ We implemented some trading strategies based on Qlib. See [backtest.py](backtest
   author = {Yu, Shuo and Xue, Hongyan and Ao, Xiang and He, Qing},
   title = {A hybrid approach to formulaic alpha discovery with large language model assistance},
   journal = {Frontiers of Computer Science},
-  volume = {20},
-  number = {2},
-  pages = {2002316},
-  year = {2026},
+  volume = {20}, number = {2}, pages = {2002316}, year = {2026},
   doi = {10.1007/S11704-025-41061-5},
 }
 ```
 
-## Contributing
+原项目由 MLDM 研究组（中科院计算所 IIP）维护，维护者：Hongyan Xue、Shuo Yu。感谢所有上游贡献者与研究者。
 
-Feel free to submit Issues or Pull requests.
+---
 
-## Contributors
+## 15. 维护约定
 
-This work is maintained by the MLDM research group, [IIP, ICT, CAS](http://iip.ict.ac.cn/).
+> **本 README 是项目的唯一权威总入口，必须与代码保持同步。**
 
-Maintainers include:
+自本版起，确立以下约定并长期执行：
 
-- [Hongyan Xue](https://github.com/xuehongyanL)
-- [Shuo Yu](https://github.com/Chlorie)
+1. **调整即同步**：每次对项目做任何调整——包括但不限于新增/删除文件、修改函数签名、增减参数、变更 API、升级依赖、调整目录结构——都必须在**同一次提交中**同步更新本 README 的对应章节。
+2. **增项即登记**：新增方法、算子、页面、参数或产物时，必须同步更新目录结构、方法表、API 表、参数说明等相关小节。
+3. **删项即清理**：删除功能或文件时，必须移除本 README 中对应的描述与链接，避免死链和误导。
+4. **提交前自检**：提交前检查本文档中的路径、命令、链接是否与实际代码一致。
 
-Thanks to the following contributors:
-
-- [@yigaza](https://github.com/yigaza)
-
-Thanks to the following in-depth research on our project:
-
-- *因子选股系列之九十五: DFQ强化学习因子组合挖掘系统*
+此约定同时固化在项目指令文件 `AGENTS.md` 中，供后续任何协作者 / 自动化流程遵循。
