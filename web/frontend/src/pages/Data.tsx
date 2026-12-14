@@ -217,7 +217,7 @@ export default function Data() {
   )
 }
 
-function ModeBlock({ title, rep, bad }: { title: string; rep: ModeReport | undefined; bad: boolean }) {
+export function ModeBlock({ title, rep, bad }: { title: string; rep: ModeReport | undefined; bad: boolean }) {
   const [open, setOpen] = React.useState(false)
   if (!rep) return null
   const hasIssues = rep.errors.length > 0 || rep.warnings.length > 0
@@ -252,7 +252,7 @@ function ModeBlock({ title, rep, bad }: { title: string; rep: ModeReport | undef
   )
 }
 
-function ValidationCard({ name, report }: { name: string; report: ValidateReport }) {
+export function ValidationCard({ name, report }: { name: string; report: ValidateReport }) {
   if (!report) return null
   const ok = !!report.ok
   const modeLabel: Record<string, string> = { single: "单标的", cross: "横截面", both: "两者皆可", none: "不可用" }

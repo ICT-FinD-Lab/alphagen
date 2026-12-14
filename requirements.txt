@@ -38,3 +38,7 @@ tqdm==4.70.1
 # dataclasses-json==0.6.7
 # pandera==0.36.0
 # tokentrim==0.1.13
+
+# 测试框架（后端单元测试，见 tests/；前端 vitest 见 web/frontend/package.json）
+pytest==9.2.0
+httpx==0.28.1  # fastapi.testclient 端到端测试所需

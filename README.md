@@ -32,6 +32,7 @@
 13. [文档导航](#13-文档导航)
 14. [引用与致谢](#14-引用与致谢)
 15. [维护约定](#15-维护约定)
+16. [自动化测试](#16-自动化测试)
 
 ---
 
@@ -116,7 +117,10 @@ alphagen/
 │   │   ├── config_store.py    #     运行时全局配置持久化（runtime_config.json → AG_* 环境变量）
 │   │   └── demo/              #     示例数据、示例因子池、训练任务日志
 │   ├── frontend/              #   React + Vite + TypeScript + Tailwind + shadcn 前端
-│   │   └── src/pages/         #     8 个页面：总览/数据/配置/挖掘/因子池/实验室/回测/对比
+│   │   ├── src/pages/         #     8 个页面：总览/数据/配置/挖掘/因子池/实验室/回测/对比
+│   │   ├── src/lib/api.test.ts #    前端单测：校验报告错误解析与透传（vitest）
+│   │   ├── src/pages/Data.test.tsx # 前端单测：校验报告展示（非法/合格数据）
+│   │   └── src/test/setup.ts  #     vitest 全局初始化（jsdom + jest-dom）
 │   └── start.sh               #   一键启动前后端
 ├── research/                  # 原论文横截面基线存档（gp.py / dso.py），非主链路
 ├── scripts/                   # 原论文实验脚本（rl.py / llm_only.py / llm_test_validity.py）
@@ -125,6 +129,13 @@ alphagen/
 ├── alphagen_generic/          # 原论文基线数据结构（近似 gplearn API，遗留）
 ├── data_collection/           # 下载 baostock 数据脚本（原论文遗留）
 ├── docs/                      # 全套中文 HTML 文档（项目分析、改造指南、教学指南、审计报告等）
+├── tests/                     # ★ 后端单元测试（pytest）：数据校验/命令透传/API/前后端覆盖契约
+│   ├── conftest.py            #   确定性测试数据构造夹具（规范/各类不规范 OHLCV）
+│   ├── test_validate.py       #   数据导入校验全部边界（非法数据入口拦截）
+│   ├── test_command_build.py  #   命令构建 + 参数真实消费 + 脚本 flag 接受度
+│   ├── test_api.py            #   FastAPI 端点（上传拦截/校验端点/关键回归）
+│   └── test_coverage_contract.py # 前后端全覆盖契约（AGENTS.md 第二铁律守护）
+├── pytest.ini                 # pytest 配置（隔离损坏的第三方插件）
 ├── backtest.py / trade_decision.py  # 基于 Qlib 的横截面回测示例（实验性）
 ├── requirements.txt           # Python 依赖（全部更新到 Python 3.11 可用最新版）
 └── README.md                  # 本文档（项目唯一权威总入口）
@@ -144,6 +155,16 @@ alphagen/
 ```bash
 cd alphagen
 pip install -r requirements.txt
+
+# 前端依赖（仅看板 / 前端测试需要）
+cd web/frontend && pnpm install && cd ../..
+```
+
+**安装后先跑测试确认环境健康**（非法数据校验、参数透传、前后端覆盖契约均有自动化守护）：
+
+```bash
+python -m pytest tests/ -q          # 后端 62 项单元测试
+cd web/frontend && pnpm test        # 前端 12 项单元测试（vitest）
 ```
 
 ### 4.3 方式一：命令行挖掘（最快上手）
@@ -409,6 +430,7 @@ PYTHONPATH=. python -m single_asset.train --data <数据.csv> \
 - `lightgbm==4.7.0`：Alpha158 + LightGBM 强基线所需（`python -m pip install lightgbm`）；自带 scipy / narwhals 依赖。
 - 可选 / 遗留依赖（横截面脚本、LLM 旧客户端所需）在 `requirements.txt` 中以注释列出，主链路（单标的 + Web）不需要。
 - 前端依赖版本见 `web/frontend/package.json`，均为各包最新稳定版；构建脚本白名单在 `pnpm-workspace.yaml` 配置。
+- **测试依赖**：后端 `pytest==9.2.0` + `httpx==0.28.1`（FastAPI TestClient）；前端 `vitest` + `jsdom` + `@testing-library/react`（均为 devDependencies）。
 
 ---
 
@@ -469,4 +491,28 @@ PYTHONPATH=. python -m single_asset.train --data <数据.csv> \
 3. **删项即清理**：删除功能或文件时，必须移除本 README 中对应的描述与链接，避免死链和误导。
 4. **提交前自检**：提交前检查本文档中的路径、命令、链接是否与实际代码一致。
 
-此约定同时固化在项目指令文件 `AGENTS.md` 中，供后续任何协作者 / 自动化流程遵循。
+此约定同时固化在项目指令文件 `AGENTS.md` 中，供后续任何协作者 / 自动化流程遵循。`AGENTS.md` 另确立两条长期铁律：
+
+5. **后端能力前端全覆盖**：后端新增/变更的变量、参数、常量、输入、输出、API 端点、功能按钮，必须在同一次提交中于前端有真实生效的入口。前端控件由 `catalog.py` 动态渲染，禁止硬编码导致新参数失联；该覆盖关系由 `tests/test_coverage_contract.py` 自动化守护。
+6. **前后端必须有单元测试**：非法数据、错误参数、链路断裂须在入口被自动化测试提前发现。后端 `tests/`（pytest）覆盖数据校验全部边界与命令透传；前端 `src/**/*.test.ts(x)`（vitest）覆盖校验报告解析与展示。提交前须 `python -m pytest tests/ -q` 与 `pnpm --dir web/frontend test -- --run` 全绿。
+
+> 曾有真实案例：后端 `catalog` 返回 `policy_options` 字段但前端 `Catalog` 类型未声明，被覆盖契约测试捕获后修复——这正是铁律 5 的价值。
+
+---
+
+## 16. 自动化测试
+
+项目自带前后端单元测试，是「非法数据提前发现」与「前后端全覆盖」的自动化守门人。
+
+| 层面 | 框架 | 运行命令 | 覆盖范围 |
+|---|---|---|---|
+| 后端 | pytest + FastAPI TestClient | `python -m pytest tests/ -q` | 62 项：数据校验全部边界（缺列/非数值/负价格/行数不足/恒定价/标的不足/面板稀疏/日期异常）、列名别名归一化、上传 400 拦截且不落盘、校验端点三模式、命令构建与参数真实消费、脚本 flag 接受度、前后端覆盖契约 |
+| 前端 | vitest + jsdom + testing-library | `cd web/frontend && pnpm test` | 12 项：API 校验报告结构化错误解析（含上传被拒 report 透传）、validateData 路径编码、校验报告卡片对非法/合格数据的展示与展开 |
+
+**关键守护点**：
+
+- **非法数据入口拦截**：`tests/test_validate.py` 对每一种不规范数据断言其被 `validate_single` / `validate_cross` 判为不可用并给出具体原因；`tests/test_api.py` 断言不规范上传返回 400 且**坏文件不落盘**。
+- **参数不悬空**：`tests/test_command_build.py` + `tests/test_coverage_contract.py` 断言 `catalog.py` 暴露的每个参数都被 `_build_command` 读取、生成的每个 `--flag` 都被目标脚本 argparse 接受、每种参数类型前端都能渲染。
+- **前后端契约**：`tests/test_coverage_contract.py` 断言后端每个 `/api` 端点前端都有封装、后端无孤儿调用、`catalog` 每个顶层字段前端类型都有声明、全部方法双口径元数据一致。
+
+`pytest.ini` 已隔离本环境中损坏的第三方 pytest 插件，`python -m pytest tests/ -q` 开箱即用。

@@ -91,6 +91,7 @@ export type Catalog = {
   constants: number[]
   global_config: Record<string, any>
   pool_types: { key: string; name: string; desc: string }[]
+  policy_options: { value: string; label: string }[]
   methods: MethodDef[]
   backtest_params: ParamDef[]
   data_gen_params: ParamDef[]

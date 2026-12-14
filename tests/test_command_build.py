@@ -1,0 +1,101 @@
+"""
+命令构建 / 参数透传测试（第二铁律：后端参数必须真实消费、脚本必须接受 flag）。
+
+守护关系：
+  catalog 每个方法参数 → _build_command 读取 → 目标脚本 argparse 接受。
+防止出现"前端有旋钮、后端不读"或"后端构建 flag、脚本启动即崩"。
+"""
+from __future__ import annotations
+
+import inspect
+import re
+import subprocess
+import sys
+
+import pytest
+
+from web.api import main as M
+from web.api.catalog import CATALOG
+
+# 各方法命令实际归属的脚本模块
+MODULE_MAP = {
+    "single_asset_rl": "single_asset.train",
+    "rl_harla": "single_asset.all_methods",
+    "llm_only": "single_asset.all_methods",
+    "gp": "single_asset.all_methods",
+    "dso": "single_asset.all_methods",
+    "alpha158": "single_asset.alpha158",
+    "alpha158_lgbm": "single_asset.alpha158_lgbm",
+}
+
+from conftest import full_params as _full_params
+
+
+def _build_source() -> str:
+    """命令构建相关函数源码合集，参数以字符串形式出现即视为被读取。"""
+    src = inspect.getsource(M._build_command)
+    for fn in (
+        "_single_asset_args", "_policy_args", "_ppo_args",
+        "_param_env", "_resolve_single_data", "_resolve_split",
+    ):
+        src += inspect.getsource(getattr(M, fn))
+    return src
+
+
+@pytest.mark.parametrize("method", [m["key"] for m in CATALOG["methods"]])
+def test_every_method_builds_command(method):
+    cmd = M._build_command(method, _full_params())
+    assert isinstance(cmd, list) and len(cmd) >= 3
+    assert cmd[0] == sys.executable
+    assert cmd[1] == "-m"
+    assert MODULE_MAP[method] in cmd
+
+
+@pytest.mark.parametrize("method", [m["key"] for m in CATALOG["methods"]])
+def test_every_param_consumed_by_build_command(method):
+    params = [p["key"] for p in next(m for m in CATALOG["methods"] if m["key"] == method)["params"]]
+    src = _build_source()
+    missing = [k for k in params if f'"{k}"' not in src and f"'{k}'" not in src]
+    # llm_api_key 走环境变量注入，不进命令行，属于合法例外
+    missing = [k for k in missing if k != "llm_api_key"]
+    assert missing == [], f"{method} 有参数未被命令构建读取: {missing}"
+
+
+@pytest.mark.parametrize("method", [m["key"] for m in CATALOG["methods"]])
+def test_generated_flags_accepted_by_script(method):
+    cmd = M._build_command(method, _full_params())
+    flags = {t for t in cmd if t.startswith("--")}
+    mod = MODULE_MAP[method]
+    r = subprocess.run(
+        [sys.executable, "-m", mod, "--help"],
+        capture_output=True, text=True, cwd=str(M.REPO_ROOT),
+    )
+    supported = set(re.findall(r"--[a-z_][a-z0-9_]*", r.stdout + r.stderr))
+    unknown = sorted(flags - supported)
+    assert unknown == [], f"{method} 生成的 flag 脚本不认识: {unknown}"
+
+
+def test_unknown_method_rejected():
+    from fastapi import HTTPException
+
+    with pytest.raises(HTTPException):
+        M._build_command("not_a_method", {})
+
+
+def test_rank_ic_flag_is_conditional():
+    params = _full_params()
+    params["rank_ic"] = True
+    assert "--rank_ic" in M._build_command("single_asset_rl", params)
+    params["rank_ic"] = False
+    assert "--rank_ic" not in M._build_command("single_asset_rl", params)
+
+
+def test_alpha158_single_vs_cross_branch():
+    params = _full_params()
+    params.update(mode="single")
+    single = M._build_command("alpha158", params)
+    params.update(mode="cross")
+    cross = M._build_command("alpha158", params)
+    # single 分支有 pool_capacity，cross 分支有 min_stocks/top_k
+    assert "--pool_capacity" in single and "--top_k" not in single
+    assert "--min_stocks" in cross and "--top_k" in cross
