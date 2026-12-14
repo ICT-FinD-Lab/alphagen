@@ -98,10 +98,10 @@ alphagen/
 │   ├── models/                #   alpha_pool / linear_alpha_pool（MseAlphaPool、MeanStdAlphaPool）
 │   ├── rl/                    #   env/core、env/wrapper（动作屏蔽）、policy（LSTM/Transformer/Decoder）
 │   ├── trade/                 #   原论文遗留的交易策略抽象（横截面）
-│   └── utils/                 #   相关性、日志、随机种子、pytorch 工具
+│   └── utils/                 #   相关性（scipy.stats.rankdata 官方秩 + 向量化 Pearson）、日志、随机种子、pytorch 工具
 ├── single_asset/              # ★ 挖掘核心（自研，主链路；single/cross 双口径）
 │   ├── data.py                #   CSV/Parquet/Feather 读取，单标的数据容器(N=1)，列名归一化(COLUMN_ALIASES 单一真相源)
-│   ├── validate.py            #   ★ 导入即校验：single/cross 双口径体检，返回 usable/errors/warnings/stats
+│   ├── validate.py            #   ★ 导入即校验：pandera 官方 schema 做数值/范围校验 + 双口径体检，返回 usable/errors/warnings/stats
 │   ├── panel_data.py          #   ★ 横截面面板容器：long 面板 -> [T,F,N] 张量(N>1)，满足 StockData 接口
 │   ├── calculator.py          #   ★ TimeSeries(时序IC/ICIR/NW-t) + CrossSection(横截面IC/RankIC) 双计算器
 │   ├── engine.py              #   SharedContext：按 mode 装配数据+计算器+因子池，随机/变异表达式
@@ -109,6 +109,7 @@ alphagen/
 │   ├── all_methods.py         #   GP / LLM 两方法的统一 CLI 入口（均支持 --mode；RL 在 train.py）
 │   ├── train.py               #   ★ RL（MaskablePPO）训练入口（支持 --mode single|cross）
 │   ├── alpha158.py            #   Alpha158 因子计算库（158 个手工因子，供 LGBM 基线使用）
+│   ├── alpha158_official.py   #   ★ Qlib 官方 Alpha158DL 公式定义（158 因子单一真相源 + 自检）
 │   ├── alpha158_lgbm.py       #   ★ Alpha158 + LightGBM 强基线：手工因子喂 GBDT，样本外 IC 同口径可比
 │   └── smoke_test.py          #   最小全链路自检示例
 ├── web/                       # ★ 前后端分离可视化看板 AlphaGen Studio
@@ -138,6 +139,9 @@ alphagen/
 │   ├── test_api.py            #   FastAPI 端点（上传拦截/校验端点/关键回归）
 │   ├── test_gp_gplearn.py     #   官方 gplearn GP 引擎（树翻译/非法输入/双口径端到端）
 │   ├── test_llm_sdk.py        #   官方 openai SDK（调用路径/base_url/响应解析/空响应拒绝）
+│   ├── test_correlation_scipy.py # scipy 官方统计交叉验证（秩/Pearson/Spearman，含 NaN/并列）
+│   ├── test_alpha158_official.py # Qlib 官方 Alpha158 公式契约（158 因子名集合 + 数值语义）
+│   ├── test_policy_positional.py # 官方位置编码公式 + 策略网络"换脑子"工厂契约
 │   └── test_coverage_contract.py # 前后端全覆盖契约（AGENTS.md 第二铁律守护）
 ├── pytest.ini                 # pytest 配置（隔离损坏的第三方插件）
 ├── backtest.py / trade_decision.py  # 基于 Qlib 的横截面回测示例（实验性）
@@ -167,7 +171,7 @@ cd web/frontend && pnpm install && cd ../..
 **安装后先跑测试确认环境健康**（非法数据校验、参数透传、前后端覆盖契约均有自动化守护）：
 
 ```bash
-python -m pytest tests/ -q          # 后端 94 项单元测试（含 23 项边界专项 + 官方 GP 引擎专项 + 官方 LLM SDK 专项）
+python -m pytest tests/ -q          # 后端 112 项单元测试（含边界专项 + 官方 GP/LLM/IC/scipy/pandera/Alpha158 契约）
 cd web/frontend && pnpm test        # 前端 22 项单元测试（vitest）
 ```
 
@@ -435,7 +439,23 @@ PYTHONPATH=. python -m single_asset.train --data <数据.csv> \
 - `openai==3.68.0`：LLM 主链路的官方 SDK（`OpenAI()` client），替代原手写 urllib；兼容任意 OpenAI-compatible 端点。
 - `numpy==2.4.6`：因绝对最新版 2.5.5 要求 Python ≥ 3.12，故锁定 3.11 可用最高版。
 - `lightgbm==4.7.0`：Alpha158 + LightGBM 强基线所需（`python -m pip install lightgbm`）；自带 scipy / narwhals 依赖。
+- `scipy==1.17.1`：IC / RankIC 的**官方统计库**——`alphagen/utils/correlation.py` 用 `scipy.stats.rankdata` 做并列平均秩（替代原自研秩实现），Pearson 保留向量化公式；单测与 `scipy.stats.pearsonr/spearmanr` 逐行交叉验证一致。
+- `pandera==0.26.0`：数据导入校验的**官方 schema 库**——`single_asset/validate.py` 用 `pandera.DataFrameSchema`（`coerce` + `Check.gt/ge` + `isfinite`）拦截非数值/inf/非法价格，业务诊断（OHLC 逻辑、行数、面板覆盖率、口径推荐）仍是 pandas。
 - **Qlib 依赖已从默认依赖移除**：此前 `qlib==0.0.2.dev20` 实为冒牌包（来自 Q-Engineering，非微软官方），且仅实验性横截面脚本（`backtest.py` / `alphagen_qlib/` / `data_collection/`）引用，主链路 4 算法 + Web 不依赖。如需运行这些实验脚本，请自行安装微软官方 `pyqlib` 并准备 `~/.qlib/qlib_data` 数据。
+- **「尽可能换官方库」落地清单**（保留领域核心自研，其余尽量用官方实现）：
+
+  | 模块 | 实现 | 性质 |
+  |---|---|---|
+  | RL / 动作掩码 | `sb3_contrib.MaskablePPO` + `gymnasium` | 官方 |
+  | 策略网络底座 | PyTorch `nn.LSTM/TransformerEncoder` + SB3 `BaseFeaturesExtractor`；位置编码为 PyTorch 官方教程正弦公式 | 官方扩展点 |
+  | 因子池优化器 | `torch.optim.Adam` + `np.linalg.lstsq` | 官方 |
+  | GP | `gplearn.SymbolicRegressor` | 官方 |
+  | LLM | `openai` SDK | 官方 |
+  | IC / RankIC 秩次 | `scipy.stats.rankdata` | 官方 |
+  | 数据校验 schema | `pandera.DataFrameSchema` | 官方 |
+  | Alpha158 公式定义 | `alpha158_official.py`（微软官方 `Alpha158DL` 公式常量，158 因子单一真相源 + 自检） | 官方公式 + pandas 计算适配 |
+  | 回测（实验脚本） | `qlib.backtest` / `TopkDropoutStrategy` | 官方 |
+  | **保留自研（官方无对应）** | 表达式 DSL（`expression/tree/tokens`）、RL 表达式环境、`action_masks`、因子池结构、LLM 提示词、Alpha158 的 CSV/Parquet 双口径计算引擎、parser | 领域核心 |
 - 可选 / 遗留依赖（横截面脚本所需）在 `requirements.txt` 中以注释列出，主链路（单标的 + Web）不需要。
 - 前端依赖版本见 `web/frontend/package.json`，均为各包最新稳定版；构建脚本白名单在 `pnpm-workspace.yaml` 配置。
 - **测试依赖**：后端 `pytest==9.2.0` + `httpx==0.28.1`（FastAPI TestClient）；前端 `vitest` + `jsdom` + `@testing-library/react`（均为 devDependencies）。

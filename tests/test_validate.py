@@ -183,3 +183,30 @@ def test_required_ohlcv_is_source_of_truth():
     assert REQUIRED_OHLCV == {"open", "high", "low", "close", "volume"}
     assert "close" in COLUMN_ALIASES and "price" in COLUMN_ALIASES
     assert "instrument" in COLUMN_ALIASES and "ticker" in COLUMN_ALIASES
+
+
+# ---------------------------------------------------------------------------
+# pandera 官方 schema 作为校验引擎的契约
+# ---------------------------------------------------------------------------
+def test_pandera_schema_classifies_infinite_values():
+    """inf 由 pandera finite check 拦截并归类到 non_finite_cells。"""
+    df = make_ohlcv()
+    df.loc[5, "close"] = np.inf
+    r = validate_single(df)
+    assert r["usable"] is False
+    assert r["stats"]["non_finite_cells"].get("close") == 1
+    assert r["stats"]["non_numeric_cells"] == {}
+
+
+def test_pandera_schema_classifies_text_and_negative():
+    """文本与非正值分别由 coerce/范围 check 归类，互不混淆。"""
+    text = make_ohlcv()
+    text["close"] = text["close"].astype(object)
+    text.loc[5, "close"] = "oops"
+    rt = validate_single(text)
+    assert rt["stats"]["non_numeric_cells"].get("close") == 1
+
+    neg = make_ohlcv()
+    neg.loc[5, "close"] = -1.0
+    rn = validate_single(neg)
+    assert rn["stats"]["invalid_value_cells"].get("close") == 1

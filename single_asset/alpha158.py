@@ -47,8 +47,15 @@ import torch
 from alphagen.data.expression import Expression
 from alphagen_qlib.stock_data import FeatureType
 
-WINDOWS = [5, 10, 20, 30, 60]
-EPS = 1e-12
+from single_asset.alpha158_official import (
+    QLIB_WINDOWS as WINDOWS,          # 官方默认窗口，单一真相源
+    QIBL_EPS as EPS,
+    KBAR_FORMULAS,
+    PRICE_FORMULAS,
+    ROLLING_TEMPLATES,
+    official_factor_names,
+)
+
 DEFAULT_FEATURES = list(FeatureType)  # OPEN, CLOSE, HIGH, LOW, VOLUME, VWAP
 
 
@@ -239,6 +246,14 @@ def compute_alpha158(df: pd.DataFrame, windows: Optional[List[int]] = None) -> D
         out[f"VSUMN{d}"] = vl.rolling(d, min_periods=d).sum() / vden
         out[f"VSUMD{d}"] = out[f"VSUMP{d}"] - out[f"VSUMN{d}"]
 
+    # 与 Qlib 官方 Alpha158DL 公式定义自检：因子名集合必须完全一致。
+    # 若官方新增/改名因子，这里会立刻暴露，避免静默漂移。
+    expected = set(official_factor_names(ws))
+    if set(out) != expected:
+        raise RuntimeError(
+            "Alpha158 计算内核与 Qlib 官方公式定义不一致："
+            f"缺少 {sorted(expected - set(out))}，多出 {sorted(set(out) - expected)}"
+        )
     return out
 
 

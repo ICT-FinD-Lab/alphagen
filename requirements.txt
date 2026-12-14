@@ -27,6 +27,11 @@ python-multipart==0.0.34
 pyarrow==26.0.1
 # Alpha158 + LightGBM 强基线（single_asset/alpha158_lgbm.py）
 lightgbm==4.7.0
+# 官方统计/校验库
+#   scipy   : alphagen/utils/correlation.py 用 scipy.stats.rankdata 做官方并列平均秩
+#   pandera : single_asset/validate.py 用 pandera.DataFrameSchema 做导入数据 schema 校验
+scipy==1.17.1
+pandera==0.26.0
 # 辅助工具（被 data_collection / alphagen_llm 等模块直接 import；
 # 当前经传递依赖可用，此处显式声明以保证环境可复现，版本为实测可用版）
 loguru==0.7.3
@@ -39,7 +44,6 @@ gplearn==0.4.3
 # 遗留横截面脚本专用（backtest.py / alphagen/trade / alphagen_llm 旧 client；
 # 单标的挖掘与 Web 看板主链路不需要，默认不安装。如需运行这些脚本请手动装：）
 # dataclasses-json==0.6.7
-# pandera==0.36.0
 # tokentrim==0.1.13
 
 # 测试框架（后端单元测试，见 tests/；前端 vitest 见 web/frontend/package.json）

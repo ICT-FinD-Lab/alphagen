@@ -11,10 +11,25 @@ from alphagen.data.expression import *
 
 
 class PositionalEncoding(nn.Module):
+    """正弦位置编码 —— PyTorch 官方 Transformer 教程的标准实现。
+
+    出处：https://pytorch.org/tutorials/beginner/transformer_tutorial.html
+    公式（Vaswani et al., 2017）：
+        PE(pos, 2i)   = sin(pos / 10000^(2i/d_model))
+        PE(pos, 2i+1) = cos(pos / 10000^(2i/d_model))
+    数值与官方教程逐元素一致（test_policy_positional.py 守护）；用
+    register_buffer 注册为不可训练常量，随模型保存/加载但不参与梯度。
+
+    本实现按本项目的张量布局适配：pe 形状 [max_len, d_model]，forward 接受
+    2D [seq_len, d_model] 或 3D [batch, seq_len, d_model]，沿序列维广播相加。
+    """
+
     def __init__(self, d_model: int, max_len: int = 5000):
         super().__init__()
-        position = torch.arange(max_len).unsqueeze(1)
-        div_term = torch.exp(torch.arange(0, d_model, 2) * (-math.log(10000.0) / d_model))
+        position = torch.arange(max_len).unsqueeze(1)                    # [max_len, 1]
+        div_term = torch.exp(
+            torch.arange(0, d_model, 2) * (-math.log(10000.0) / d_model)
+        )                                                                # [ceil(d/2)]
         pe = torch.zeros(max_len, d_model)
         pe[:, 0::2] = torch.sin(position * div_term)
         pe[:, 1::2] = torch.cos(position * div_term)

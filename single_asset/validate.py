@@ -20,8 +20,36 @@ from __future__ import annotations
 from typing import Any, Dict, List
 import numpy as np
 import pandas as pd
+import pandera.pandas as pa
 
 from .data import COLUMN_ALIASES, REQUIRED_OHLCV
+
+# ---------------------------------------------------------------------------
+# pandera 官方 schema：作为 OHLCV 数值/范围校验的唯一引擎。
+#   - coerce=True        : 无法解析的文本 -> NaN（等价于原 _numeric(errors=coerce)）
+#   - Check(gt/ge 0)     : 价格为正、成交量非负
+#   - Check(isfinite)    : 拦截 inf/-inf（避免被静默剔除）
+#   - nullable=True      : NaN 不在此报错，交由后续"有效行数"统一评估
+# 业务规则（OHLC 逻辑、恒定价、行数、面板覆盖率）不是 schema 可表达的，
+# 仍用 pandas 实现（见下方 _check_ohlc_logic 等）。
+# ---------------------------------------------------------------------------
+# pandera Check 默认按 Series 级调用（element_wise=False），lambda 返回布尔
+# Series；np.isfinite 天然逐元素生效，能精确定位 inf 所在行。
+_FINITE_CHECK = pa.Check(lambda s: np.isfinite(s), name="finite")
+
+
+def _build_ohlcv_schema(columns) -> pa.DataFrameSchema:
+    checks_by_col: Dict[str, List[pa.Check]] = {}
+    for col in REQUIRED_OHLCV:
+        if col not in columns:
+            continue
+        checks = [_FINITE_CHECK]
+        if col in {"open", "high", "low", "close"}:
+            checks.append(pa.Check.gt(0))
+        else:  # volume
+            checks.append(pa.Check.ge(0))
+        checks_by_col[col] = pa.Column(float, checks=checks, nullable=True, coerce=True)
+    return pa.DataFrameSchema(checks_by_col, strict=False, name="ohlcv")
 
 # 与挖掘/评估默认窗口一致：Ref(x,20d)/Mean(x,20d) 需要回看，target 用未来收益。
 DEFAULT_BACKTRACK = 60
@@ -43,42 +71,67 @@ def _numeric(series: pd.Series) -> pd.Series:
 
 
 def _check_numeric(df: pd.DataFrame, errors: List[str], warnings: List[str], stats: Dict) -> None:
-    """检查 OHLCV 列能否转为数值，并统计各列非法值。"""
-    bad_cols: Dict[str, int] = {}
-    nonfinite: Dict[str, int] = {}
-    nonpos: Dict[str, int] = {}
-    for col in sorted(REQUIRED_OHLCV):
-        if col not in df.columns:
-            continue
-        num = _numeric(df[col])
-        n_bad = int(num.isna().sum())
+    """用 pandera 官方 schema 检查 OHLCV 的数值可解析性与取值范围。
+
+    pandera 以 lazy 模式收集全部失败 case，按 check 名称归类到：
+      - coerce_dtype      -> non_numeric_cells（文本/空串等非数值）
+      - finite            -> non_finite_cells（inf/-inf）
+      - greater_than/ge   -> invalid_value_cells（价格≤0、成交量<0）
+    coerce 失败会同时触发 dtype / 范围 check，这里只统计带有效 index 的
+    逐单元格 case，并对同一 (列, 行) 去重，避免重复计数。
+    """
+    schema = _build_ohlcv_schema(df.columns)
+    bad_cols: Dict[str, set] = {}
+    nonfinite: Dict[str, set] = {}
+    nonpos: Dict[str, set] = {}
+
+    # 先独立统计非数值单元格：pandera coerce 会把它们转成 NaN，
+    # 故从原始列用 to_numeric(errors="coerce") 反查更精确、不重复。
+    for col in sorted(REQUIRED_OHLCV & set(df.columns)):
+        coerced = pd.to_numeric(df[col], errors="coerce")
+        raw_is_num = pd.to_numeric(df[col], errors="coerce").notna()
+        # 原值非空但无法解析 -> non_numeric
+        bad_mask = df[col].notna() & ~raw_is_num
+        # 原始就已 NaN 的空值也计入“非数值”（挖掘时会被丢弃）
+        nan_mask = df[col].isna()
+        n_bad = int((bad_mask | nan_mask).sum())
         if n_bad:
-            bad_cols[col] = n_bad
-        # inf/-inf 是非法值：np.isfinite 会把它从有效行里剔除，
-        # 若不在此显式拦截，单个 inf 行会被静默丢弃而校验仍判可用——
-        # 与 NaN 的处理不一致，违背"非法数据入口即发现"。
-        n_inf = int(np.isinf(num.to_numpy(dtype=float)).sum())
-        if n_inf:
-            nonfinite[col] = n_inf
-        # 价格列应 > 0；成交量应 >= 0
-        finite = num[np.isfinite(num)]
-        if col in {"open", "high", "low", "close"}:
-            n_nonpos = int((finite <= 0).sum())
-        else:  # volume
-            n_nonpos = int((finite < 0).sum())
-        if n_nonpos:
-            nonpos[col] = n_nonpos
-    stats["non_numeric_cells"] = bad_cols
-    stats["non_finite_cells"] = nonfinite
-    stats["invalid_value_cells"] = nonpos
-    if bad_cols:
-        detail = ", ".join(f"{k}:{v}个" for k, v in bad_cols.items())
+            bad_cols[col] = set(np.flatnonzero((bad_mask | nan_mask).to_numpy()).tolist())
+
+    try:
+        schema.validate(df, lazy=True)
+        failure_cases = None
+    except pa.errors.SchemaErrors as exc:
+        failure_cases = exc.failure_cases
+
+    if failure_cases is not None and len(failure_cases):
+        for _, row in failure_cases.iterrows():
+            col = row.get("column")
+            if col not in REQUIRED_OHLCV:
+                continue
+            idx = row.get("index")
+            check = str(row.get("check", ""))
+            if pd.isna(idx):
+                continue  # dtype 级 case（如 'object'），非逐单元格，跳过
+            pos = int(idx) if isinstance(idx, (int, np.integer)) else None
+            if pos is None:
+                continue
+            if "finite" in check:
+                nonfinite.setdefault(col, set()).add(pos)
+            elif "greater_than" in check:
+                nonpos.setdefault(col, set()).add(pos)
+
+    stats["non_numeric_cells"] = {k: len(v) for k, v in sorted(bad_cols.items())}
+    stats["non_finite_cells"] = {k: len(v) for k, v in sorted(nonfinite.items())}
+    stats["invalid_value_cells"] = {k: len(v) for k, v in sorted(nonpos.items())}
+    if stats["non_numeric_cells"]:
+        detail = ", ".join(f"{k}:{v}个" for k, v in stats["non_numeric_cells"].items())
         errors.append(f"存在无法解析为数字的值（{detail}）；请清理文本/空字符串/千分位符号后重试")
-    if nonfinite:
-        detail = ", ".join(f"{k}:{v}个" for k, v in nonfinite.items())
+    if stats["non_finite_cells"]:
+        detail = ", ".join(f"{k}:{v}个" for k, v in stats["non_finite_cells"].items())
         errors.append(f"存在无穷大(inf)等非有限值（{detail}）；这些行会在挖掘时被丢弃，请检查数据源是否除零")
-    if nonpos:
-        detail = ", ".join(f"{k}:{v}个" for k, v in nonpos.items())
+    if stats["invalid_value_cells"]:
+        detail = ", ".join(f"{k}:{v}个" for k, v in stats["invalid_value_cells"].items())
         errors.append(f"价格必须为正、成交量必须非负（{detail}）；请检查数据源")
 
 
