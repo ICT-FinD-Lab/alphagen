@@ -33,7 +33,8 @@ from alphagen.models.linear_alpha_pool import MseAlphaPool, MeanStdAlphaPool
 from alphagen_qlib.stock_data import FeatureType
 
 from single_asset.data import load_data
-from single_asset.calculator import TimeSeriesAlphaCalculator
+from single_asset.calculator import TimeSeriesAlphaCalculator, CrossSectionAlphaCalculator
+from single_asset.panel_data import load_panel
 
 
 FEATURE_TYPES = list(FeatureType)
@@ -79,17 +80,27 @@ class SharedContext:
         train_end: str = "",
         oos_start: str = "",
         rank_ic: bool = False,
+        mode: str = "single",
+        min_stocks: int = 5,
     ):
         self.rng = random.Random(seed)
         self.np_rng = np.random.default_rng(seed)
         self.device = torch.device(device)
         self.target_horizon = target_horizon
+        self.mode = "cross" if str(mode).lower() == "cross" else "single"
 
         max_future = max(30, target_horizon + 5)
-        data_all = load_data(
-            data, max_backtrack_days=max_backtrack_days,
-            max_future_days=max_future, device=self.device,
-        )
+        # ★ 双口径装配：single=N=1 时序；cross=N>1 横截面（表达式引擎原生支持 [T,F,N]）
+        if self.mode == "cross":
+            data_all = load_panel(
+                data, max_backtrack_days=max_backtrack_days,
+                max_future_days=max_future, device=self.device,
+            )
+        else:
+            data_all = load_data(
+                data, max_backtrack_days=max_backtrack_days,
+                max_future_days=max_future, device=self.device,
+            )
         dates = data_all.dates
 
         def subset(d0, d1):
@@ -113,12 +124,20 @@ class SharedContext:
             tr, te = data_all[:cut], data_all[cut:]
 
         self.train_data, self.test_data = tr, te
-        print(f"[engine] 训练 {tr.n_days} 天 / 样本外 {te.n_days} 天")
+        n_stocks = data_all.n_stocks
+        print(f"[engine] mode={self.mode} · 标的数={n_stocks} · 训练 {tr.n_days} 天 / 样本外 {te.n_days} 天")
 
         close = Feature(FeatureType.CLOSE)
         target = Ref(close, -target_horizon) / close - 1.0
-        self.calc_train = TimeSeriesAlphaCalculator(tr, target=target, rank_ic=rank_ic)
-        self.calc_test = TimeSeriesAlphaCalculator(te, target=target, rank_ic=rank_ic)
+        # ★ 同一 target 表达式，两种口径用各自计算器；因子池/搜索/RL 完全复用
+        if self.mode == "cross":
+            calc_cls = lambda d: CrossSectionAlphaCalculator(
+                d, target=target, rank_ic=rank_ic, min_stocks=min_stocks
+            )
+        else:
+            calc_cls = lambda d: TimeSeriesAlphaCalculator(d, target=target, rank_ic=rank_ic)
+        self.calc_train = calc_cls(tr)
+        self.calc_test = calc_cls(te)
 
         pool_cls = {"mse": MseAlphaPool, "mean_std": MeanStdAlphaPool}.get(
             str(pool_type).lower().replace("-", "_"), MseAlphaPool
@@ -165,6 +184,8 @@ class SharedContext:
         ic, ric = self.test_ic()
         return {
             "method": method,
+            "mode": self.mode,
+            "n_stocks": int(self.train_data.n_stocks),
             "n_eval": self.n_eval,
             "pool_size": self.pool.size,
             "best_ic_ret": round(float(self.pool.best_ic_ret), 6),

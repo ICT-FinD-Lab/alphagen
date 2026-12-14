@@ -230,6 +230,11 @@ def build_parser():
     p.add_argument("--train_end", default="")
     p.add_argument("--oos_start", default="")
     p.add_argument("--rank_ic", action="store_true")
+    # 双口径：single=单标的时序IC(N=1)；cross=横截面面板IC(N>1)
+    p.add_argument("--mode", choices=["single", "cross"], default="single",
+                   help="single=单标的时序IC；cross=long面板横截面IC")
+    p.add_argument("--min_stocks", type=int, default=5,
+                   help="横截面模式：每日参与IC计算的最少有效标的数")
     # GP
     p.add_argument("--population_size", type=int, default=100)
     p.add_argument("--init_depth_min", type=int, default=2)
@@ -266,7 +271,7 @@ def main(argv=None):
         l1_alpha=args.l1_alpha, ic_lower_bound=args.ic_lower_bound,
         max_backtrack_days=args.max_backtrack_days, device=args.device,
         seed=args.seed, train_end=args.train_end, oos_start=args.oos_start,
-        rank_ic=args.rank_ic,
+        rank_ic=args.rank_ic, mode=args.mode, min_stocks=args.min_stocks,
     )
 
     t0 = time.time()

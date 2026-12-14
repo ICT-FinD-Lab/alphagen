@@ -21,7 +21,8 @@ from torch import Tensor
 
 from alphagen.data.calculator import TensorAlphaCalculator
 from alphagen.data.expression import Expression
-from alphagen.utils.correlation import _rank_data_1d
+from alphagen.utils.correlation import _rank_data_1d, batch_pearsonr, batch_spearmanr
+from alphagen.utils.pytorch_utils import normalize_by_day
 
 
 def _clean_pair(a: Tensor, b: Tensor) -> Tuple[Tensor, Tensor]:
@@ -168,6 +169,102 @@ class TimeSeriesAlphaCalculator(TensorAlphaCalculator):
             ic = self._calc_IC(fac[s:e], tgt[s:e])
             ics.append(ic)
         return torch.tensor(ics, dtype=torch.float64)
+
+    def calc_icir(self, expr: Expression, period: int = 20) -> float:
+        ic = self.calc_ic_series(expr, period)
+        if ic.numel() < 2:
+            return 0.0
+        std = ic.std().item()
+        return ic.mean().item() / std if std > 1e-12 else 0.0
+
+
+def _cs_zscore_keep_nan(v: Tensor) -> Tensor:
+    """逐日横截面 z-score：[T,N] -> [T,N]，保留 NaN 供下游掩码。
+
+    Qlib 原版 normalize_by_day 会把 NaN 填 0，导致缺失标的被当成有效样本参与相关；
+    这里保留 NaN，让 batch_pearsonr 的掩码与 min_stocks 能正确生效。
+    IC 对逐日仿射变换不敏感，标准化只为多因子组合时统一量纲。
+    """
+    v = v.to(torch.float64)
+    mask = torch.isfinite(v)
+    n = mask.sum(dim=1).clamp(min=1)
+    vv = torch.where(mask, v, torch.zeros_like(v))
+    mean = vv.sum(dim=1) / n
+    dev = torch.where(mask, v - mean[:, None], torch.zeros_like(v))
+    std = (dev.pow(2).sum(dim=1) / n).sqrt()
+    out = dev / std[:, None].clamp(min=1e-12)
+    out = torch.where(mask, out, torch.full_like(out, float("nan")))
+    return out
+
+
+class CrossSectionAlphaCalculator(TensorAlphaCalculator):
+    """横截面 IC 计算器（Qlib 口径，N>1 为原生形态）。
+
+    逐日：对所有标的的因子值与目标值求横截面相关；再对时间取平均。
+    与原版 QLibStockDataCalculator 一致，但：
+      1) 用 _cs_zscore_keep_nan 保留缺失标的的 NaN（原版填 0）；
+      2) 支持 min_stocks：跳过每日有效标的不足的日子。
+
+    与 TimeSeriesAlphaCalculator 接口完全对齐，因此 MseAlphaPool / MeanStdAlphaPool /
+    AlphaEnv（RL）/ 5 种挖掘方法都无需改动即可复用。
+
+    Parameters
+    ----------
+    data : PanelData（或任何 n_stocks>1、满足 StockData 接口的容器）
+    target : Expression，常用 Ref(close,-h)/close-1；在 [T,N] 上求值
+    rank_ic : bool，用 Spearman 取代 Pearson
+    min_stocks : int，每日参与横截面 IC 的最少有效标的数
+    """
+
+    def __init__(
+        self,
+        data,
+        target: Optional[Expression] = None,
+        rank_ic: bool = False,
+        min_stocks: int = 5,
+    ):
+        self.data = data
+        self.rank_ic = rank_ic
+        self.min_stocks = max(2, int(min_stocks))
+        if target is not None:
+            raw = target.evaluate(data)                # [T, N]
+            self._target = _cs_zscore_keep_nan(raw)
+        else:
+            self._target = None
+        super().__init__(self._target)
+
+    @property
+    def n_days(self) -> int:
+        return self.data.n_days
+
+    def evaluate_alpha(self, expr: Expression) -> Tensor:
+        return _cs_zscore_keep_nan(expr.evaluate(self.data))   # [T, N]
+
+    def _daily_ic(self, value1: Tensor, value2: Tensor, spearman: bool = False) -> float:
+        corr = batch_spearmanr(value1, value2) if spearman else batch_pearsonr(value1, value2)
+        n_valid = (torch.isfinite(value1) & torch.isfinite(value2)).sum(dim=1)
+        ok = torch.isfinite(corr) & (n_valid >= self.min_stocks)
+        if int(ok.sum()) < 5:
+            return 0.0
+        return float(corr[ok].mean().item())
+
+    def _calc_IC(self, value1: Tensor, value2: Tensor) -> float:
+        return self._daily_ic(value1, value2, spearman=self.rank_ic)
+
+    def _calc_rIC(self, value1: Tensor, value2: Tensor) -> float:
+        return self._daily_ic(value1, value2, spearman=True)
+
+    def calc_ic_series(self, expr: Expression, period: int = 20) -> Tensor:
+        """逐日横截面 IC 序列（保留每日一个值，供 ICIR 用）。"""
+        fac = self.evaluate_alpha(expr)
+        corr = batch_spearmanr(fac, self.target) if self.rank_ic else batch_pearsonr(fac, self.target)
+        n_valid = (torch.isfinite(fac) & torch.isfinite(self.target)).sum(dim=1)
+        corr = torch.where(
+            torch.isfinite(corr) & (n_valid >= self.min_stocks),
+            corr,
+            torch.zeros_like(corr),
+        )
+        return corr.reshape(-1).to(torch.float64)
 
     def calc_icir(self, expr: Expression, period: int = 20) -> float:
         ic = self.calc_ic_series(expr, period)

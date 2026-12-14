@@ -166,9 +166,21 @@ OUTPUT_PARAMS = [
 # 单标的公共参数：所有方法(RL/HARLA/LLM/GP/DSO)都可在单标的上挖掘
 # 数据统一走 CSV/Parquet，评价统一走时序 IC
 # ---------------------------------------------------------------------------
-SINGLE_ASSET_CORE = [
-    {"key": "data", "label": "数据文件(单标的)", "type": "datafile", "default": "", "required": True,
-     "desc": "CSV/Parquet/Feather，含 date/open/high/low/close/volume；留空用示例数据"},
+# 双口径公共参数：5 种挖掘方法共享（single=单标的时序IC / cross=横截面面板IC）
+MODE_PARAMS = [
+    {"key": "mode", "label": "评价口径", "type": "select",
+     "default": "single", "options": ["single", "cross"],
+     "option_labels": {"single": "单标的（时序 IC，N=1）", "cross": "横截面（long 面板，N>1）"},
+     "desc": "single=一条 OHLCV 时间序列；cross=long 面板 CSV(date,instrument,open,high,low,close,volume)"},
+    {"key": "min_stocks", "label": "最少有效标的数", "type": "int",
+     "default": 5, "min": 2, "max": 200, "step": 1,
+     "showWhen": {"mode": ["cross"]},
+     "desc": "横截面模式：每日参与 IC 计算的最少有效标的数，不足则跳过该日"},
+]
+
+SINGLE_ASSET_CORE = MODE_PARAMS + [
+    {"key": "data", "label": "数据文件", "type": "datafile", "default": "", "required": True,
+     "desc": "single=CSV/Parquet/Feather(OHLCV)；cross=long 面板 CSV(date,instrument,open,high,low,close,volume)；留空用示例数据"},
     {"key": "target_horizon", "label": "预测周期(根K线)", "type": "int",
      "default": 5, "min": 1, "max": 60, "step": 1,
      "desc": "未来 N 根 K 线收益作为时序 IC 的目标；日线5≈1周"},
@@ -217,13 +229,13 @@ LLM_API_PARAMS = [
 METHODS: List[Dict[str, Any]] = [
     {
         "key": "single_asset_rl",
-        "name": "单标的 RL (推荐)",
+        "name": "强化学习 RL (推荐)",
         "tag": "single_asset",
         "color": "#2563eb",
-        "desc": "在单个标的(股票/期货/ETF/加密)上做时序因子挖掘，使用 MaskablePPO + 时序IC。无需 Qlib。",
+        "desc": "MaskablePPO 交互式构造因子，支持换脑子(LSTM/Transformer/Decoder)。single=单标的时序IC；cross=long 面板横截面IC。无需 Qlib。",
         "entry": "single_asset.train.run",
-        "params": [
-            {"key": "data", "label": "数据文件", "type": "datafile", "default": "", "required": True, "desc": "CSV/Parquet/Feather，含 date/open/high/low/close/volume"},
+        "params": MODE_PARAMS + [
+            {"key": "data", "label": "数据文件", "type": "datafile", "default": "", "required": True, "desc": "single=CSV/Parquet/Feather(OHLCV)；cross=long 面板 CSV(date,instrument,open,high,low,close,volume)"},
             {"key": "target_horizon", "label": "预测周期(根K线)", "type": "int", "default": 5, "min": 1, "max": 60, "step": 1, "desc": "未来 N 根K线收益；日线5≈1周"},
             {"key": "pool_capacity", "label": "因子池容量", "type": "int", "default": 10, "min": 2, "max": 100, "step": 1, "desc": "最多保留多少条因子"},
             {"key": "steps", "label": "训练步数", "type": "int", "default": 100000, "min": 1000, "max": 1000000, "step": 1000, "desc": "PPO 总迭代步数"},
@@ -235,10 +247,10 @@ METHODS: List[Dict[str, Any]] = [
     },
     {
         "key": "rl_harla",
-        "name": "RL / HARLA (单标的)",
+        "name": "RL / HARLA 混合",
         "tag": "harla",
         "color": "#7c3aed",
-        "desc": "单标的强化学习探索 + HARLA 风格周期性改写最差因子。RL 路线见“单标的 RL”，此方法用轻量随机策略探索并周期干预，无需 Qlib。",
+        "desc": "轻量随机策略探索 + HARLA 风格周期性改写最差因子。single=单标的时序IC；cross=横截面IC。无需 Qlib。",
         "entry": "single_asset.all_methods --method harla",
         "params": SINGLE_ASSET_CORE + [
             {"key": "llm_every_n_steps", "label": "干预间隔(步)", "type": "int", "default": 200, "min": 10, "max": 10000, "step": 10, "desc": "每 N 步淘汰最差因子并注入改写候选"},
@@ -248,10 +260,10 @@ METHODS: List[Dict[str, Any]] = [
     },
     {
         "key": "llm_only",
-        "name": "纯 LLM 迭代 (单标的)",
+        "name": "纯 LLM 迭代",
         "tag": "llm",
         "color": "#0891b2",
-        "desc": "单标的上靠 LLM 迭代生成/改写因子（时序 IC 评价）。配置 API 走真实大模型，不配置则用内置启发式提案器，无需外网。",
+        "desc": "靠 LLM 迭代生成/改写因子。配置 API 走真实大模型，不配置则用内置启发式提案器(无需外网)。single=单标的时序IC；cross=横截面IC。",
         "entry": "single_asset.all_methods --method llm",
         "params": SINGLE_ASSET_CORE + [
             {"key": "n_updates", "label": "迭代轮数", "type": "int", "default": 20, "min": 1, "max": 200, "step": 1, "desc": "运行 N 轮生成/改写"},
@@ -260,10 +272,10 @@ METHODS: List[Dict[str, Any]] = [
     },
     {
         "key": "gp",
-        "name": "遗传规划 GP (单标的)",
+        "name": "遗传规划 GP",
         "tag": "gp",
         "color": "#ea580c",
-        "desc": "单标的上用遗传规划做符号因子搜索（种群+选择+交叉+变异），时序 IC 作适应度，无需 Qlib。",
+        "desc": "符号因子搜索(种群+选择+交叉+变异)。single=单标的时序IC；cross=横截面IC 作适应度，无需 Qlib。",
         "entry": "single_asset.all_methods --method gp",
         "params": SINGLE_ASSET_CORE + [
             {"key": "population_size", "label": "种群规模", "type": "int", "default": 100, "min": 20, "max": 2000, "step": 20, "desc": "每代个体数"},
@@ -276,10 +288,10 @@ METHODS: List[Dict[str, Any]] = [
     },
     {
         "key": "dso",
-        "name": "深度符号回归 DSO (单标的)",
+        "name": "深度符号回归 DSO",
         "tag": "dso",
         "color": "#db2777",
-        "desc": "单标的上用优先队列贪心束搜索做深度符号优化（逐步扩展表达式树），时序 IC 作引导，无需 Qlib。",
+        "desc": "优先队列贪心束搜索做深度符号优化(逐步扩展表达式树)。single=单标的时序IC；cross=横截面IC 作引导，无需 Qlib。",
         "entry": "single_asset.all_methods --method dso",
         "params": SINGLE_ASSET_CORE + [
             {"key": "epsilon", "label": "探索率", "type": "float", "default": 0.05, "min": 0, "max": 1, "step": 0.01, "desc": "epsilon 贪婪：随机引入新表达式的概率"},

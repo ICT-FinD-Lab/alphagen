@@ -31,7 +31,8 @@ from alphagen.rl.policy import build_features_extractor, POLICY_NETWORKS
 from alphagen.utils import reseed_everything
 
 from single_asset.data import load_data
-from single_asset.calculator import TimeSeriesAlphaCalculator
+from single_asset.panel_data import load_panel
+from single_asset.calculator import TimeSeriesAlphaCalculator, CrossSectionAlphaCalculator
 
 
 class EvalCallback(BaseCallback):
@@ -88,6 +89,8 @@ def run(
     max_backtrack_days: int = 60,
     ic_lower_bound: float = 0.0,
     rank_ic: bool = False,
+    mode: str = "single",
+    min_stocks: int = 5,
     save_dir: str = "./out/single_asset",
 ):
     """单标的时序因子挖掘。
@@ -120,7 +123,9 @@ def run(
     dev = torch.device(device)
     max_future = max(30, target_horizon + 5)
 
-    data_all = load_data(data_path, max_backtrack_days=max_backtrack_days, max_future_days=max_future, device=dev)
+    mode_key = "cross" if str(mode).lower() == "cross" else "single"
+    load_fn = load_panel if mode_key == "cross" else load_data
+    data_all = load_fn(data_path, max_backtrack_days=max_backtrack_days, max_future_days=max_future, device=dev)
     dates = data_all.dates
 
     def subset(d0, d1):
@@ -131,14 +136,27 @@ def run(
 
     train_data = subset(None, train_end)
     oos_data = subset(oos_start, None)
-    print(f"[data] 训练 {train_data.n_days} 天 / 样本外 {oos_data.n_days} 天")
+    # 日期越界回退：数据日期不含默认切分点时（如 2019 数据配 2023 默认），退回 80/20
+    if train_data.n_days < 20 or oos_data.n_days < 5:
+        cut = max(20, int(data_all.n_days * 0.8))
+        cut = min(cut, data_all.n_days - 5)
+        train_data, oos_data = data_all[:cut], data_all[cut:]
+        print(f"[data] 日期切分越界，回退 80/20：训练 {train_data.n_days} / 样本外 {oos_data.n_days}")
+    print(f"[data] mode={mode_key} · 标的数={data_all.n_stocks} · 训练 {train_data.n_days} 天 / 样本外 {oos_data.n_days} 天")
 
     close = Feature(FeatureType.CLOSE)
-    # ★ 关键：单标的的 target = 未来 h 根 K 线的收益。负 delta 表示前视。
+    # ★ 关键：target = 未来 h 根 K 线的收益。负 delta 表示前视。两种口径共用同一目标。
     target = Ref(close, -target_horizon) / close - 1.0
 
-    calc_train = TimeSeriesAlphaCalculator(train_data, target=target, rank_ic=rank_ic)
-    calc_oos = TimeSeriesAlphaCalculator(oos_data, target=target, rank_ic=rank_ic)
+    # ★ 双口径装配：同一 target 表达式，single=时序IC / cross=横截面IC
+    if mode_key == "cross":
+        calc_cls = lambda d: CrossSectionAlphaCalculator(
+            d, target=target, rank_ic=rank_ic, min_stocks=min_stocks
+        )
+    else:
+        calc_cls = lambda d: TimeSeriesAlphaCalculator(d, target=target, rank_ic=rank_ic)
+    calc_train = calc_cls(train_data)
+    calc_oos = calc_cls(oos_data)
 
     # ★ 因子池类型可选：mse / mean_std（原来是死代码，现暴露到前端）
     pool_key = (pool_type or "mse").lower().replace("-", "_")
