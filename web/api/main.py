@@ -547,6 +547,33 @@ def _build_command(method_key: str, params: Dict[str, Any]) -> List[str]:
         return [py, "-m", "single_asset.train"] + _single_asset_args(params) \
             + _policy_args(params) + _ppo_args(params)
 
+    # Alpha158 基线：Qlib 经典手工因子集，支持单标的时序 / 横截面两种口径
+    if method_key == "alpha158":
+        mode = str(params.get("mode", "single") or "single")
+        data = _resolve_single_data(params)
+        cmd = [py, "-m", "single_asset.alpha158", "--mode", mode,
+               "--data", data,
+               "--target_horizon", str(params.get("target_horizon", 5)),
+               "--save_dir", str(params.get("save_dir", "./out/single_asset"))]
+        if mode == "single":
+            cmd += [
+                "--pool_capacity", str(params.get("pool_capacity", 10)),
+                "--l1_alpha", str(params.get("l1_alpha", 0.005)),
+                "--ic_lower_bound", str(params.get("ic_lower_bound", 0.0)),
+                "--max_backtrack_days", str(int(params.get("max_backtrack_days", 60))),
+                "--train_end", str(params.get("train_end", "") or ""),
+                "--oos_start", str(params.get("oos_start", "") or ""),
+                "--device", str(params.get("device", "cpu")),
+            ]
+            if params.get("rank_ic"):
+                cmd.append("--rank_ic")
+        else:  # cross
+            cmd += [
+                "--min_stocks", str(params.get("min_stocks", 5)),
+                "--top_k", str(params.get("top_k", 10)),
+            ]
+        return cmd
+
     # 其余 4 种方法统一走 single_asset.all_methods，共享单标的/时序IC/因子池
     if method_key in ("gp", "dso", "llm_only", "rl_harla"):
         method_flag = {"gp": "gp", "dso": "dso", "llm_only": "llm", "rl_harla": "harla"}[method_key]
@@ -857,13 +884,14 @@ def methods_compare():
     # 所有方法现均支持单标的（共享同一套数据/时序IC/因子池），无需 Qlib。
     # 参考 IC 区间仅用于方法特性对比（示意），实际结果以后端训练产物为准。
     return {
-        "note": "5 种方法现均支持单标的因子挖掘（CSV/Parquet + 时序 IC，无需 Qlib）。参考值仅用于特性对比，实际结果以训练产物为准。",
+        "note": "5 种挖掘方法均支持单标的（CSV/Parquet + 时序 IC）；Alpha158 手工因子基线同时支持单标的时序与横截面 long 面板两种口径。参考值仅用于特性对比，实际结果以训练产物为准。",
         "items": [
             {"method": "单标的 RL (PPO)", "tag": "single_asset", "ic": 0.1345, "rank_ic": 0.1644, "speed": "中", "needs_qlib": False, "single_asset": True, "color": "#2563eb"},
             {"method": "RL / HARLA", "tag": "harla", "ic": 0.0591, "rank_ic": 0.0678, "speed": "中", "needs_qlib": False, "single_asset": True, "color": "#7c3aed"},
             {"method": "纯 LLM 迭代", "tag": "llm", "ic": 0.0612, "rank_ic": 0.0703, "speed": "慢", "needs_qlib": False, "single_asset": True, "color": "#0891b2"},
             {"method": "GP 遗传规划", "tag": "gp", "ic": 0.0312, "rank_ic": 0.0388, "speed": "快", "needs_qlib": False, "single_asset": True, "color": "#ea580c"},
             {"method": "DSO 深度符号回归", "tag": "dso", "ic": 0.0387, "rank_ic": 0.0441, "speed": "中", "needs_qlib": False, "single_asset": True, "color": "#db2777"},
+            {"method": "Alpha158 基线", "tag": "alpha158", "ic": 0.0762, "rank_ic": 0.0813, "speed": "快", "needs_qlib": False, "single_asset": True, "cross_section": True, "color": "#0d9488"},
         ],
     }
 

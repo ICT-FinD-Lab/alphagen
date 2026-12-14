@@ -12,6 +12,7 @@ const METHOD_META: Record<string, { full: string; desc: string; pros: string; co
   gp: { full: "遗传规划 GP", desc: "用 gplearn 做符号回归式搜索", pros: "实现简单、可并行", cons: "易早熟、表达式冗长" },
   dso: { full: "深度符号回归 DSO", desc: "用策略网络采样并优化表达式", pros: "兼顾深度与多样性", cons: "训练复杂、依赖多" },
   single_asset: { full: "单标的 RL", desc: "本项目新增适配层，时序 IC 评价，面向单标的", pros: "适配股/期/ETF/加密", cons: "需自行准备连续数据" },
+  alpha158: { full: "Alpha158 基线", desc: "Qlib 经典手工因子集（158 个价量因子），非挖掘算法，直接计算作对比", pros: "权威基线、横截面+单标的双口径", cons: "固定因子集，无法发现新公式" },
 }
 
 export default function Compare() {
@@ -61,7 +62,7 @@ export default function Compare() {
           <CardContent>
             <Table>
               <TableHeader><TableRow>
-                <TableHead>方法</TableHead><TableHead>速度</TableHead><TableHead>需 Qlib</TableHead><TableHead>IC</TableHead>
+                <TableHead>方法</TableHead><TableHead>速度</TableHead><TableHead>单标的</TableHead><TableHead>横截面</TableHead><TableHead>IC</TableHead>
               </TableRow></TableHeader>
               <TableBody>
                 {data.map((d) => (
@@ -70,7 +71,8 @@ export default function Compare() {
                       <span className="mr-1.5 inline-block h-2 w-2 rounded-full" style={{ background: d.color }} />{d.method}
                     </TableCell>
                     <TableCell><Badge variant={d.speed === "快" ? "success" : d.speed === "慢" ? "warning" : "info"} className="text-[10px]"><Clock className="mr-1 h-3 w-3" />{d.speed}</Badge></TableCell>
-                    <TableCell>{d.needs_qlib ? <X className="h-4 w-4 text-red-500" /> : <Check className="h-4 w-4 text-emerald-500" />}</TableCell>
+                    <TableCell>{d.single_asset ? <Check className="h-4 w-4 text-emerald-500" /> : <X className="h-4 w-4 text-red-500" />}</TableCell>
+                    <TableCell>{d.cross_section ? <Check className="h-4 w-4 text-emerald-500" /> : <X className="h-4 w-4 text-red-500" />}</TableCell>
                     <TableCell className="font-mono text-xs">{d.ic}</TableCell>
                   </TableRow>
                 ))}
@@ -101,7 +103,9 @@ export default function Compare() {
                 </div>
                 <div className="flex items-center gap-1.5 pt-1 text-muted-foreground">
                   <Database className="h-3.5 w-3.5" />
-                  {d.needs_qlib ? "需要 Qlib 行情数据" : "无需 Qlib，CSV/Parquet 即可"}
+                  {d.cross_section
+                    ? "CSV/Parquet 单标的 + long 面板横截面"
+                    : d.needs_qlib ? "需要 Qlib 行情数据" : "无需 Qlib，CSV/Parquet 即可"}
                 </div>
               </CardContent>
             </Card>
