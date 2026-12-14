@@ -197,6 +197,7 @@ pkill -f 'uvicorn web.api.main' ; pkill -f 'vite'
 ### 4.5 产物位置
 
 - 因子池 JSON：`--save_dir` 指定目录（默认 `./out/single_asset/`），命令行方法输出 `<method>_pool.json`，RL 方法每个 checkpoint 保存一份 `_pool.json`
+  - 字段由 `LinearAlphaPool.to_json_dict()` 统一序列化：`exprs`（表达式）、`weights`（组合权重）、`ics_ret`（每条因子 IC）、`best_ic_ret`（最佳组合 IC）、`eval_cnt`（评估次数）。这些字段供 Web「因子池」页面（`/api/pool/detail`）展示，其中 IC 字段缺失会使前端 IC 列显示为「—」；`NaN/Inf` 会被安全写为 `null`，保证浏览器可正常解析。
 - RL 模型 checkpoint：与因子池同目录，兼容 stable-baselines3
 - 看板任务日志：`web/api/demo/tasks/<task_id>.log`
 

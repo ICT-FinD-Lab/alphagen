@@ -53,9 +53,19 @@ class LinearAlphaPool(AlphaPoolBase, metaclass=ABCMeta):
         }
 
     def to_json_dict(self) -> Dict[str, Any]:
+        # 与 state 属性字段对齐：前端因子池页面(/api/pool/detail)依赖
+        # ics_ret / best_ic_ret / eval_cnt 展示每条因子 IC 与最佳组合 IC。
+        # 旧版本只输出 exprs/weights，导致 5 种挖掘方法产出的池在前端 IC 恒为 —。
+        # NaN/Inf 统一转 null，避免 json.dump 写出非标准 NaN 令浏览器 JSON.parse 失败。
+        def _safe(x):
+            xf = float(x)
+            return xf if math.isfinite(xf) else None
         return {
             "exprs": [str(expr) for expr in self.exprs[:self.size]],
-            "weights": list(self.weights)
+            "weights": [_safe(w) for w in self.weights],
+            "ics_ret": [_safe(ic) for ic in self.single_ics[:self.size]],
+            "best_ic_ret": _safe(self.best_ic_ret),
+            "eval_cnt": int(self.eval_cnt),
         }
 
     def try_new_expr(self, expr: Expression) -> float:
