@@ -6,12 +6,11 @@
 数据来源：
   - alphagen/config.py                (OPERATORS / DELTA_TIMES / CONSTANTS / MAX_*)
   - alphagen/data/expression.py       (算子元数、类别)
-  - alphagen_qlib/stock_data.py       (FeatureType)
+  - alphagen/data/feature_type.py     (FeatureType 枚举)
   - single_asset/train.py             (RL 参数：MaskablePPO + 换脑子)
   - single_asset/all_methods.py       (GP / LLM 参数；GP 走官方 gplearn)
   - single_asset/gp_gplearn.py        (官方 gplearn 引擎参数)
   - single_asset/alpha158_lgbm.py     (Alpha158+LightGBM 强基线参数)
-  - backtest.py                       (回测参数)
 
 本项目仅保留 4 种挖掘算法：RL / GP / LLM / Alpha158+LightGBM，均支持 single/cross 双口径。
 """
@@ -319,9 +318,8 @@ METHODS: List[Dict[str, Any]] = [
 
 # ---------------------------------------------------------------------------
 # 3. 单标的择时回测参数（/api/backtest/run 真实消费的字段）
-# 说明：Web 回测是「单标的择时」引擎，只消费下面 4 个字段。
-#       多股票 TopkDropout 回测（benchmark/top_k/n_drop/deal/min_cost）由
-#       backtest.py 独立脚本提供，不在 Web 看板暴露，避免假控件误导。
+# 说明：Web 回测是「单标的择时」引擎，只消费下面 4 个字段，不暴露任何
+#       无后端消费的假控件。（原实验性多股票回测脚本已在源码精简中删除。）
 # ---------------------------------------------------------------------------
 BACKTEST_PARAMS = [
     {"key": "open_cost", "label": "买入费率", "type": "float", "default": 0.0015, "min": 0, "max": 0.05, "step": 0.0001, "desc": "开仓成本（按换手计入净收益）"},

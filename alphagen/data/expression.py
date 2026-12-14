@@ -3,7 +3,7 @@ from typing import List, Type, Union, Tuple, Optional
 
 import torch
 from torch import Tensor
-from alphagen_qlib.stock_data import StockData, FeatureType
+from alphagen.data.feature_type import StockData, FeatureType
 
 
 _ExprOrFloat = Union["Expression", float]

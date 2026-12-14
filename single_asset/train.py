@@ -23,7 +23,7 @@ from sb3_contrib.ppo_mask import MaskablePPO
 from stable_baselines3.common.callbacks import BaseCallback
 
 from alphagen.data.expression import Feature, Ref
-from alphagen_qlib.stock_data import FeatureType
+from alphagen.data.feature_type import FeatureType
 from alphagen.models.linear_alpha_pool import MseAlphaPool, MeanStdAlphaPool
 from alphagen.rl.env.wrapper import AlphaEnv
 from alphagen.rl.env.core import AlphaEnvCore

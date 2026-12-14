@@ -1,51 +1,39 @@
-# AlphaGen 依赖 —— 全部更新至最新可用版（查询日期 2026-12-13）
-# 说明：运行环境为 Python 3.11；numpy 绝对最新版 2.5.5 要求 Python>=3.12，
-#       故此处锁定 Python 3.11 下可安装的最新版 2.4.6。其余包均为绝对最新版。
-# 核心 RL 使用 gymnasium；gym 为部分第三方包的传递依赖，保留其最终版本兼容。
-baostock==0.9.4
-gymnasium==1.4.0
-gym==0.26.2
-matplotlib==3.11.2
+# AlphaGen 依赖清单（源码精简后，仅保留主链路所需）
+# 运行环境 Python 3.11：numpy 绝对最新版 2.5.5 要求 Python>=3.12，
+# 故锁定 Python 3.11 下可安装的最新版 2.4.6。其余包为对应最新版。
+
+# ---- 核心计算 ----
 numpy==2.4.6
 pandas==3.1.2
-# 注：实验性横截面脚本（backtest.py / alphagen_qlib / data_collection）需要微软官方
-#     pyqlib，非此前的冒牌 qlib==0.0.2.dev20（该包来自 Q-Engineering，非微软）。
-#     主链路（4 算法 + Web）不依赖 Qlib，故不纳入默认依赖；如需跑实验脚本请自行
-#     pip install pyqlib 并准备 ~/.qlib/qlib_data 数据。
-sb3_contrib==2.9.2
+scipy==1.17.1          # alphagen/utils/correlation.py 用 scipy.stats.rankdata 官方并列平均秩
+pandera==0.26.0        # single_asset/validate.py 用 DataFrameSchema 做导入数据校验
+pyarrow==26.0.1        # CSV 之外支持 parquet/feather 读取
+
+# ---- RL 挖掘（single_asset/train.py + alphagen/rl）----
+gymnasium==1.4.0
 stable_baselines3==2.9.2
+sb3_contrib==2.9.2     # MaskablePPO + action_masks
 torch==2.15.0
-shimmy==2.1.0
-fire==0.7.1
+fire==0.7.1            # RL CLI 入口 fire.Fire(run)
+
+# ---- GP 挖掘（single_asset/gp_gplearn.py，官方实现）----
+gplearn==0.4.3         # 官方 SymbolicRegressor（0.4.3 支持 Python 3.11）
+
+# ---- LLM 迭代（single_asset/all_methods.py，官方 SDK）----
 openai==3.68.0
-num2words==0.5.14
-# Web 看板（FastAPI）运行依赖
+
+# ---- Alpha158 + LightGBM 强基线 ----
+lightgbm==4.7.0
+
+# ---- Web 看板（FastAPI + 前端独立 pnpm 管理）----
 fastapi==0.168.0
 uvicorn==0.56.0
 pydantic==2.14.4
-python-multipart==0.0.34
-pyarrow==26.0.1
-# Alpha158 + LightGBM 强基线（single_asset/alpha158_lgbm.py）
-lightgbm==4.7.0
-# 官方统计/校验库
-#   scipy   : alphagen/utils/correlation.py 用 scipy.stats.rankdata 做官方并列平均秩
-#   pandera : single_asset/validate.py 用 pandera.DataFrameSchema 做导入数据 schema 校验
-scipy==1.17.1
-pandera==0.26.0
-# 辅助工具（被 data_collection / alphagen_llm 等模块直接 import；
-# 当前经传递依赖可用，此处显式声明以保证环境可复现，版本为实测可用版）
+python-multipart==0.0.34  # UploadFile 文件上传所需
+
+# ---- 日志 ----
 loguru==0.7.3
-requests==2.34.2
-tqdm==4.70.1
 
-# GP 挖掘主链路（single_asset/gp_gplearn.py 用官方 SymbolicRegressor；0.4.3 支持 Python 3.11）
-gplearn==0.4.3
-
-# 遗留横截面脚本专用（backtest.py / alphagen/trade / alphagen_llm 旧 client；
-# 单标的挖掘与 Web 看板主链路不需要，默认不安装。如需运行这些脚本请手动装：）
-# dataclasses-json==0.6.7
-# tokentrim==0.1.13
-
-# 测试框架（后端单元测试，见 tests/；前端 vitest 见 web/frontend/package.json）
+# ---- 测试框架 ----
 pytest==9.2.0
-httpx==0.28.1  # fastapi.testclient 端到端测试所需
+httpx==0.28.1          # fastapi.testclient 端到端测试所需

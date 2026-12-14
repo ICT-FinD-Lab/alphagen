@@ -9,10 +9,11 @@ Alpha158 官方公式定义（单一真相源）。
     1. 官方 pyqlib 的 Alpha158 handler 强依赖 `qlib.init()` + `.bin` 数据格式 +
        instruments 股票池；本项目主链路是 CSV/Parquet + single/cross 双口径，
        数据栈不同，直接调用官方 handler 会破坏单标的口径与自定义数据导入。
-    2. 本环境安装的 `qlib` 是冒牌包（Q-Engineering/qlib 0.0.2.dev20），
-       没有 `qlib.contrib`，不可 import。
+    2. 此前环境安装的 `qlib` 实为冒牌包（Q-Engineering/qlib 0.0.2.dev20），
+       没有 `qlib.contrib`；该包及其依赖的实验脚本已在源码精简中彻底移除。
     因此采用「官方公式常量 + pandas 计算引擎」的组合：公式定义来自官方源码，
-    计算适配本项目数据栈，二者由 test_alpha158_official.py 契约测试锁定一致。
+    计算适配本项目数据栈，二者由 test_alpha158_official.py 契约测试锁定一致，
+    整个主链路对 qlib 零运行时依赖。
 
 来源：https://github.com/microsoft/qlib/blob/main/qlib/contrib/data/loader.py
 """

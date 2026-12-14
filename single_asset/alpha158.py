@@ -45,7 +45,7 @@ import pandas as pd
 import torch
 
 from alphagen.data.expression import Expression
-from alphagen_qlib.stock_data import FeatureType
+from alphagen.data.feature_type import FeatureType
 
 from single_asset.alpha158_official import (
     QLIB_WINDOWS as WINDOWS,          # 官方默认窗口，单一真相源

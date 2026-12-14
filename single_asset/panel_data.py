@@ -19,7 +19,7 @@ import numpy as np
 import pandas as pd
 import torch
 
-from alphagen_qlib.stock_data import FeatureType
+from alphagen.data.feature_type import FeatureType
 
 from single_asset.data import read_frame, _normalize_columns, DEFAULT_FEATURES
 

@@ -95,9 +95,9 @@ alphagen/
 ├── alphagen/                  # 核心库：表达式、算子、解析器、因子池、RL 环境、策略网络
 │   ├── config.py              #   全局常量与算子集合（支持 AG_* 环境变量覆盖）
 │   ├── data/                  #   expression / parser / tree / tokens / calculator
+│   │   └── feature_type.py    #   ★ FeatureType 枚举 + StockData 协议（鸭子类型契约，唯一真相源，零 qlib 依赖）
 │   ├── models/                #   alpha_pool / linear_alpha_pool（MseAlphaPool、MeanStdAlphaPool）
 │   ├── rl/                    #   env/core、env/wrapper（动作屏蔽）、policy（LSTM/Transformer/Decoder）
-│   ├── trade/                 #   原论文遗留的交易策略抽象（横截面）
 │   └── utils/                 #   相关性（scipy.stats.rankdata 官方秩 + 向量化 Pearson）、日志、随机种子、pytorch 工具
 ├── single_asset/              # ★ 挖掘核心（自研，主链路；single/cross 双口径）
 │   ├── data.py                #   CSV/Parquet/Feather 读取，单标的数据容器(N=1)，列名归一化(COLUMN_ALIASES 单一真相源)
@@ -124,12 +124,6 @@ alphagen/
 │   │   ├── src/pages/Data.test.tsx # 前端单测：校验报告展示（非法/合格数据）
 │   │   └── src/test/setup.ts  #     vitest 全局初始化（jsdom + jest-dom）
 │   └── start.sh               #   一键启动前后端
-├── research/                  # 原论文横截面 GP 基线存档（gp.py），非主链路；DSO 已移除
-├── scripts/                   # 原论文实验脚本（rl.py / llm_only.py / llm_test_validity.py）
-├── alphagen_qlib/             # 原论文 Qlib 数据适配（横截面，主链路已不依赖）
-├── alphagen_llm/              # LLM 客户端抽象与提示词（原论文遗留）
-├── alphagen_generic/          # 原论文基线数据结构（近似 gplearn API，遗留）
-├── data_collection/           # 下载 baostock 数据脚本（原论文遗留）
 ├── docs/                      # 全套中文 HTML 文档（项目分析、改造指南、教学指南、审计报告等）
 ├── tests/                     # ★ 后端单元测试（pytest）：数据校验/命令透传/API/前后端覆盖契约
 │   ├── conftest.py            #   确定性测试数据构造夹具（规范/各类不规范 OHLCV）
@@ -144,8 +138,7 @@ alphagen/
 │   ├── test_policy_positional.py # 官方位置编码公式 + 策略网络"换脑子"工厂契约
 │   └── test_coverage_contract.py # 前后端全覆盖契约（AGENTS.md 第二铁律守护）
 ├── pytest.ini                 # pytest 配置（隔离损坏的第三方插件）
-├── backtest.py / trade_decision.py  # 基于 Qlib 的横截面回测示例（实验性）
-├── requirements.txt           # Python 依赖（全部更新到 Python 3.11 可用最新版）
+├── requirements.txt           # Python 依赖（精简后仅主链路所需，Python 3.11 可用最新版）
 └── README.md                  # 本文档（项目唯一权威总入口）
 ```
 
@@ -408,40 +401,44 @@ PYTHONPATH=. python -m single_asset.train --data <数据.csv> \
 
 `catalog.py` 把每个方法的所有参数结构化描述（key / 类型 / 默认值 / 范围 / 说明），前端据此动态渲染表单；后端 `main.py` 的 `_build_command()` 把表单值转成命令行参数（API key 等关键信息走环境变量，不进命令行明文）。
 
-> 结论：**后端暴露的每一个可调参数，前端都能设置，且都真实生效**。这是经过三层审计保证的：① 每个训练方法的「`catalog.py` 暴露 → `_build_command` 传参 → CLI/函数签名接收」三方拉平对比，零遗漏、零死参数；② 反向核对后端 CLI 定义的参数全集均被前端覆盖（唯一例外是 `train.py` 的 `csv` 向后兼容别名，无需单独暴露）；③ 非训练端点同步核对——回测页只保留 `/api/backtest/run` 真实消费的 4 个参数（`open_cost/close_cost/z_clip/ann`），多股票 TopkDropout 的 `benchmark/top_k/n_drop/deal/min_cost` 属 `backtest.py` 独立脚本、不在 Web 暴露，避免"改了不生效"的假控件；表达式实验室补齐了 `train_end`（评价截止日）控件。
+> 结论：**后端暴露的每一个可调参数，前端都能设置，且都真实生效**。这是经过三层审计保证的：① 每个训练方法的「`catalog.py` 暴露 → `_build_command` 传参 → CLI/函数签名接收」三方拉平对比，零遗漏、零死参数；② 反向核对后端 CLI 定义的参数全集均被前端覆盖（唯一例外是 `train.py` 的 `csv` 向后兼容别名，无需单独暴露）；③ 非训练端点同步核对——回测页只保留 `/api/backtest/run` 真实消费的 4 个参数（`open_cost/close_cost/z_clip/ann`），不暴露任何无对应后端的假控件；表达式实验室补齐了 `train_end`（评价截止日）控件。
 
 ---
 
 ## 10. 回测
 
 1. **Web 看板 / 单标的择时**（`web/api/main.py` 的 `/api/backtest/run`）：信号 = 表达式值 → z-score 截断 → tanh 映射成 [-1,1] 仓位 → 扣双边手续费 → 输出净值曲线、夏普、年化收益、最大回撤、胜率。适合单标的快速验证。
-2. **Qlib 多股票回测**（实验性，`backtest.py` + `alphagen/trade/strategy.py`）：TopkDropout 策略，需本地 Qlib 全市场数据，属遗留横截面能力。
+
+> 注：原实验性 Qlib 多股票回测（`backtest.py` + `alphagen/trade/`）依赖本地全市场 Qlib 二进制数据与冒牌 qlib 包，已在源码精简中彻底删除，不再提供。
 
 ---
 
-## 11. 研究存档与第三方源码清理
+## 11. 源码精简与第三方依赖清理
 
-原论文的横截面基线曾把第三方源码（`gplearn/`、`dso/`）直接拷贝进仓库，维护成本高。本项目做了如下处理：
+原论文仓库含大量横截面实验遗留：`gplearn/`、`dso/` 等第三方源码拷贝，以及 Qlib 数据层、旧 LLM 客户端、数据采集脚本等。本项目分批彻底精简，仓库只保留 4 算法主链路所需代码：
 
 - **删除源码拷贝**：仓库内不再保留 `gplearn/`、`dso/` 目录。
-- **GP 改用官方实现**：主链路 GP 使用 PyPI 官方 `gplearn==0.4.3`（`single_asset/gp_gplearn.py`），彻底放弃原自研 GP 循环；原论文横截面 GP 脚本仅作研究存档（`research/gp.py`），不参与主链路。
-- **DSO 完全移除**：官方 TF 版死绑 `tensorflow==1.14/numpy≤1.19`，官方 PyTorch 重构版仍锁 `numpy==1.19.5/numba==0.53.1` 且需 Cython 编译，在当前 Python 3.11 + numpy 2.x 无法安装，且与本项目 IC 评价/表达式体系不兼容，故删除 `research/dso.py` 与主链路 `run_dso`，平台不再提供 DSO 方法。
-- **HARLA / 独立 Alpha158 基线移除**：HARLA 价值已由 RL+LLM 覆盖，独立 Alpha158 基线由更强的 Alpha158+LightGBM 覆盖，精简为 4 种算法。
+- **GP 改用官方实现**：主链路 GP 使用 PyPI 官方 `gplearn==0.4.3`（`single_asset/gp_gplearn.py`），彻底放弃原自研 GP 循环。
+- **DSO / HARLA / 独立 Alpha158 移除**：DSO 官方版死绑旧版 TF/numpy 与当前环境不兼容；HARLA 价值由 RL+LLM 覆盖；独立 Alpha158 由更强的 Alpha158+LightGBM 覆盖。平台只提供 4 种算法（RL / GP / LLM / Alpha158+LightGBM）。
+- **彻底清理僵尸子系统**（源码精简）：删除与主链路完全断开的 `alphagen_qlib/`（冒牌 qlib 数据层）、`alphagen_llm/`（旧 LLM 客户端，已被官方 openai SDK 取代）、`alphagen_generic/`（自研算子/特征库）、`alphagen/trade/`、`scripts/`、`data_collection/`、`research/`、`backtest.py`、`trade_decision.py`。`FeatureType` 与 `StockData` 协议已提取到 `alphagen/data/feature_type.py`（零 qlib 依赖、零 pandas 加载逻辑）。
+- **清理运行时残留**：删除 `out/`、`data_uploads/`、`__pycache__` 等产物目录与旧检查报告；`.gitignore` 补充忽略规则。
 - 相关排查过程见 `docs/AlphaGen第三方源码入库排查报告.html`、`docs/AlphaGen自研代码第三方库替代排查报告.html`。
+
+> 精简后仓库只保留：核心库 `alphagen/`、挖掘核心 `single_asset/`、Web 看板 `web/`、测试 `tests/`、文档 `docs/`、图片 `images/`。所有僵尸代码均可从 git 历史找回。
 
 ---
 
 ## 12. 依赖说明
 
-- 全部 Python 依赖更新至 Python 3.11 下可用的最新版（查询日期 2026-12-13），详见 `requirements.txt`。
-- 核心 RL 使用 `gymnasium`；`gym==0.26.2` 为部分第三方包的传递依赖，保留以兼容。
+- 全部 Python 依赖更新至 Python 3.11 下可用的最新版，并在源码精简后删除了仅僵尸脚本需要的 `baostock`/`gym`/`shimmy`/`matplotlib`/`num2words`/`requests`/`tqdm` 等显式声明，详见 `requirements.txt`。
+- 核心 RL 使用官方 `gymnasium`（旧的 `gym` 已随实验脚本一并移除）。
 - `gplearn==0.4.3`：GP 主链路的官方符号回归实现，官方最新版已支持 Python 3.11。
 - `openai==3.68.0`：LLM 主链路的官方 SDK（`OpenAI()` client），替代原手写 urllib；兼容任意 OpenAI-compatible 端点。
 - `numpy==2.4.6`：因绝对最新版 2.5.5 要求 Python ≥ 3.12，故锁定 3.11 可用最高版。
 - `lightgbm==4.7.0`：Alpha158 + LightGBM 强基线所需（`python -m pip install lightgbm`）；自带 scipy / narwhals 依赖。
 - `scipy==1.17.1`：IC / RankIC 的**官方统计库**——`alphagen/utils/correlation.py` 用 `scipy.stats.rankdata` 做并列平均秩（替代原自研秩实现），Pearson 保留向量化公式；单测与 `scipy.stats.pearsonr/spearmanr` 逐行交叉验证一致。
 - `pandera==0.26.0`：数据导入校验的**官方 schema 库**——`single_asset/validate.py` 用 `pandera.DataFrameSchema`（`coerce` + `Check.gt/ge` + `isfinite`）拦截非数值/inf/非法价格，业务诊断（OHLC 逻辑、行数、面板覆盖率、口径推荐）仍是 pandas。
-- **Qlib 依赖已从默认依赖移除**：此前 `qlib==0.0.2.dev20` 实为冒牌包（来自 Q-Engineering，非微软官方），且仅实验性横截面脚本（`backtest.py` / `alphagen_qlib/` / `data_collection/`）引用，主链路 4 算法 + Web 不依赖。如需运行这些实验脚本，请自行安装微软官方 `pyqlib` 并准备 `~/.qlib/qlib_data` 数据。
+- **Qlib 依赖已彻底移除**：此前 `qlib==0.0.2.dev20` 实为冒牌包（来自 Q-Engineering，非微软官方），且仅实验性横截面脚本引用。这些脚本连同 `alphagen_qlib/` 数据层已在源码精简中全部删除，主链路 4 算法 + Web 完全不依赖任何 qlib 包。Alpha158 公式定义已作为官方常量保留在 `alpha158_official.py`，计算用 pandas 适配 CSV/Parquet 数据栈。
 - **「尽可能换官方库」落地清单**（保留领域核心自研，其余尽量用官方实现）：
 
   | 模块 | 实现 | 性质 |
@@ -534,7 +531,7 @@ PYTHONPATH=. python -m single_asset.train --data <数据.csv> \
 
 | 层面 | 框架 | 运行命令 | 覆盖范围 |
 |---|---|---|---|
-| 后端 | pytest + FastAPI TestClient | `python -m pytest tests/ -q` | 94 项：数据校验全部边界（缺列/非数值/负价格/行数不足/恒定价/标的不足/面板稀疏/日期异常）+ 边界专项 23 项（inf/NaN/空数据/单行/大小写列名/零成交量/MIN_ROWS 与 RECOMMENDED_ROWS 精确阈值/横截面日期阈值/数据容器构造期抛错/404/日期越界回退/缺省参数）、官方 gplearn GP 引擎专项（表达式树翻译/非法输入拒绝/预计算特征/single+cross 端到端）、官方 openai SDK 专项（SDK 调用路径/base_url 归一化/响应解析/空响应拒绝）、列名别名归一化、上传 400 拦截且不落盘、校验端点三模式、命令构建与参数真实消费、脚本 flag 接受度、4 算法范围与双口径契约 |
+| 后端 | pytest + FastAPI TestClient | `python -m pytest tests/ -q` | 112 项：数据校验全部边界（缺列/非数值/负价格/行数不足/恒定价/标的不足/面板稀疏/日期异常）+ 边界专项 23 项（inf/NaN/空数据/单行/大小写列名/零成交量/MIN_ROWS 与 RECOMMENDED_ROWS 精确阈值/横截面日期阈值/数据容器构造期抛错/404/日期越界回退/缺省参数）、官方 gplearn GP 引擎专项（表达式树翻译/非法输入拒绝/预计算特征/single+cross 端到端）、官方 openai SDK 专项（SDK 调用路径/base_url 归一化/响应解析/空响应拒绝）、列名别名归一化、上传 400 拦截且不落盘、校验端点三模式、命令构建与参数真实消费、脚本 flag 接受度、4 算法范围与双口径契约 |
 | 前端 | vitest + jsdom + testing-library | `cd web/frontend && pnpm test` | 22 项：API 校验报告结构化错误解析（含上传被拒 report 透传、detail 为纯字符串、非 JSON body、report=null、业务失败 ok:false）、validateData 路径编码、校验报告卡片对非法/合格数据的展示与展开、ModeBlock 单口径边界（无问题/stats 缺失/未知 recommend/超多统计项截断为 8） |
 
 **关键守护点**：

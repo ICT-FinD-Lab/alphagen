@@ -144,7 +144,7 @@ def _ensure_demo_data() -> Path:
 
 
 def _get_features():
-    from alphagen_qlib.stock_data import FeatureType
+    from alphagen.data.feature_type import FeatureType
     return FeatureType
 
 
@@ -266,7 +266,7 @@ def evaluate_expression(req: EvaluateRequest):
         from single_asset.data import load_data
         from single_asset.calculator import TimeSeriesAlphaCalculator
         from alphagen.data.expression import Feature, Ref
-        from alphagen_qlib.stock_data import FeatureType
+        from alphagen.data.feature_type import FeatureType
 
         path = _resolve_data_path(req.data)
         data_all = load_data(str(path), max_backtrack_days=req.max_backtrack_days,
@@ -867,7 +867,7 @@ def _ensure_demo_pool() -> Path:
 def backtest_run(req: BacktestRequest):
     """
     单标的简化回测（择时）：信号 = 表达式值 → 标准化 → 持仓权重。
-    返回净值曲线与风险指标。多股票 TopkDropout 回测见 backtest.py。
+    返回净值曲线与风险指标。
     """
     try:
         import numpy as np
@@ -875,7 +875,7 @@ def backtest_run(req: BacktestRequest):
         from single_asset.data import load_data
         from single_asset.calculator import TimeSeriesAlphaCalculator
         from alphagen.data.expression import Feature, Ref
-        from alphagen_qlib.stock_data import FeatureType
+        from alphagen.data.feature_type import FeatureType
 
         path = _resolve_data_path(req.data)
         data = load_data(str(path), max_backtrack_days=60, max_future_days=30, device=torch.device("cpu"))

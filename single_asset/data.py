@@ -19,7 +19,7 @@ import numpy as np
 import pandas as pd
 import torch
 
-from alphagen_qlib.stock_data import FeatureType  # 复用同一个枚举，特征含义不变
+from alphagen.data.feature_type import FeatureType  # 项目唯一真相源
 
 
 DEFAULT_FEATURES = list(FeatureType)  # [OPEN, CLOSE, HIGH, LOW, VOLUME, VWAP]

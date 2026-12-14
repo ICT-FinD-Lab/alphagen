@@ -35,7 +35,7 @@ import numpy as np
 from alphagen.config import OPERATORS
 from alphagen.data.expression import Expression, Feature
 from alphagen.data.parser import ExpressionParser
-from alphagen_qlib.stock_data import FeatureType
+from alphagen.data.feature_type import FeatureType
 
 # 官方 gplearn API
 from gplearn.genetic import SymbolicRegressor

@@ -33,7 +33,7 @@
 ## 其他约定
 
 - 项目 fork 来源：`https://github.com/huyonghao/alphagen`（原始项目 `https://github.com/ICT-FinD-Lab/alphagen`）。
-- 主链路为单标的因子挖掘（`single_asset/`）+ Web 看板（`web/`）；`research/`、`scripts/`、`alphagen_qlib/` 等为原论文遗留 / 研究存档，非主链路。
+- 仓库结构已精简为 4 算法主链路：核心库 `alphagen/`、挖掘核心 `single_asset/`、Web 看板 `web/`、测试 `tests/`、`docs/` 文档、`images/` 图片。原论文遗留的 `research/`、`scripts/`、`alphagen_qlib/`、`alphagen_llm/`、`alphagen_generic/`、`alphagen/trade/`、`data_collection/` 等僵尸子系统已彻底删除，禁止复活；如需查阅可从 git 历史找回。
 - 文档一律中文；`docs/` 下的 HTML 为深度教学与审计报告，`README.md` 为总入口导航。
 - 默认自动提交推送到 fork 的 `master` 分支（推送凭据由用户提供，不得写入任何文件）。
 - 测试框架：后端 `pytest`（见 `requirements.txt`）；前端 `vitest + @testing-library/react + jsdom`（见 `web/frontend/package.json`）。

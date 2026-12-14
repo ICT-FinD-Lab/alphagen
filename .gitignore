@@ -2,15 +2,12 @@ __pycache__
 .idea/
 .vscode/
 .DS_STORE
-playground*.ipynb
-playground*.py
-/data/
+
+# 运行时产物与上传数据
 /out/
+/data_uploads/
 logs/
 tb_logs/
-get_baostock_data.ipynb
-get_baostock_data.py
-/utils/
 
 # Web 看板：构建产物、依赖与运行时数据
 web/frontend/node_modules/

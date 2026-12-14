@@ -4,7 +4,7 @@ import pandas as pd
 import torch
 
 from alphagen.data.expression import Feature, Ref
-from alphagen_qlib.stock_data import FeatureType
+from alphagen.data.feature_type import FeatureType
 from alphagen.models.linear_alpha_pool import MseAlphaPool
 from single_asset.data import SingleAssetData, load_data
 from single_asset.calculator import TimeSeriesAlphaCalculator, newey_west_tstat

@@ -29,7 +29,7 @@ from alphagen.data.expression import (
     UnaryOperator, BinaryOperator, RollingOperator, PairRollingOperator,
 )
 from alphagen.models.linear_alpha_pool import MseAlphaPool, MeanStdAlphaPool
-from alphagen_qlib.stock_data import FeatureType
+from alphagen.data.feature_type import FeatureType
 
 from single_asset.data import load_data
 from single_asset.calculator import TimeSeriesAlphaCalculator, CrossSectionAlphaCalculator

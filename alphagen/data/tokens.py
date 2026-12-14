@@ -1,6 +1,6 @@
 from enum import IntEnum
 from typing import Type
-from alphagen_qlib.stock_data import FeatureType
+from alphagen.data.feature_type import FeatureType
 from alphagen.data.expression import Operator, Expression
 
 
