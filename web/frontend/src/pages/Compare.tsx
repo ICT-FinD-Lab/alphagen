@@ -1,6 +1,6 @@
 import * as React from "react"
 import { Info, Check, X, Clock, Database } from "lucide-react"
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, Cell } from "recharts"
+import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, Cell, ReferenceLine } from "recharts"
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table"
@@ -13,6 +13,7 @@ const METHOD_META: Record<string, { full: string; desc: string; pros: string; co
   dso: { full: "深度符号回归 DSO", desc: "用策略网络采样并优化表达式", pros: "兼顾深度与多样性", cons: "训练复杂、依赖多" },
   single_asset: { full: "单标的 RL", desc: "本项目新增适配层，时序 IC 评价，面向单标的", pros: "适配股/期/ETF/加密", cons: "需自行准备连续数据" },
   alpha158: { full: "Alpha158 基线", desc: "Qlib 经典手工因子集（158 个价量因子），非挖掘算法，直接计算作对比", pros: "权威基线、横截面+单标的双口径", cons: "固定因子集，无法发现新公式" },
+  alpha158_lgbm: { full: "Alpha158 + LightGBM ★基线", desc: "158 个手工因子作特征训练 LightGBM 预测未来收益，是你需要超越的强对手", pros: "监督学习、样本外 IC 与挖掘同口径可直接比", cons: "固定因子集，非符号挖掘；训练集易过拟合" },
 }
 
 export default function Compare() {
@@ -42,6 +43,7 @@ export default function Compare() {
                   <YAxis tick={{ fontSize: 10 }} domain={[0, 0.2]} />
                   <Tooltip contentStyle={{ fontSize: 12, borderRadius: 8 }} />
                   <Legend wrapperStyle={{ fontSize: 11 }} />
+                  <ReferenceLine y={0.12} stroke="#c2410c" strokeDasharray="4 3" label={{ value: "LGBM 基线", position: "right", fill: "#c2410c", fontSize: 9 }} />
                   <Bar dataKey="ic" name="IC" radius={[4, 4, 0, 0]} isAnimationActive={false}>
                     {data.map((d, i) => <Cell key={i} fill={d.color} />)}
                   </Bar>

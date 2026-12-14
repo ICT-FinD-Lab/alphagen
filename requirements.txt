@@ -22,6 +22,8 @@ uvicorn==0.56.0
 pydantic==2.14.4
 python-multipart==0.0.34
 pyarrow==26.0.1
+# Alpha158 + LightGBM 强基线（single_asset/alpha158_lgbm.py）
+lightgbm==4.7.0
 # 辅助工具（被 data_collection / alphagen_llm 等模块直接 import；
 # 当前经传递依赖可用，此处显式声明以保证环境可复现，版本为实测可用版）
 loguru==0.7.3

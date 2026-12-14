@@ -574,6 +574,37 @@ def _build_command(method_key: str, params: Dict[str, Any]) -> List[str]:
             ]
         return cmd
 
+    # Alpha158 + LightGBM 强监督学习基线：手工因子+GBDT，与挖掘方法比样本外 IC
+    if method_key == "alpha158_lgbm":
+        mode = str(params.get("mode", "single") or "single")
+        data = _resolve_single_data(params)
+        cmd = [py, "-m", "single_asset.alpha158_lgbm", "--mode", mode,
+               "--data", data,
+               "--target_horizon", str(params.get("target_horizon", 5)),
+               "--train_end", str(params.get("train_end", "") or ""),
+               "--oos_start", str(params.get("oos_start", "") or ""),
+               "--num_leaves", str(params.get("num_leaves", 31)),
+               "--learning_rate", str(params.get("learning_rate", 0.05)),
+               "--n_estimators", str(params.get("n_estimators", 200)),
+               "--max_depth", str(int(params.get("max_depth", -1))),
+               "--min_child_samples", str(params.get("min_child_samples", 20)),
+               "--subsample", str(params.get("subsample", 1.0)),
+               "--colsample_bytree", str(params.get("colsample_bytree", 1.0)),
+               "--reg_lambda", str(params.get("reg_lambda", 0.0)),
+               "--reg_alpha", str(params.get("reg_alpha", 0.0)),
+               "--random_state", str(params.get("random_state", 0)),
+               "--save_dir", str(params.get("save_dir", "./out/single_asset"))]
+        if params.get("rank_ic"):
+            cmd.append("--rank_ic")
+        if mode == "single":
+            cmd += [
+                "--max_backtrack_days", str(int(params.get("max_backtrack_days", 60))),
+                "--ic_period", str(params.get("ic_period", 20)),
+            ]
+        else:  # cross
+            cmd += ["--min_stocks", str(params.get("min_stocks", 5))]
+        return cmd
+
     # 其余 4 种方法统一走 single_asset.all_methods，共享单标的/时序IC/因子池
     if method_key in ("gp", "dso", "llm_only", "rl_harla"):
         method_flag = {"gp": "gp", "dso": "dso", "llm_only": "llm", "rl_harla": "harla"}[method_key]
@@ -884,7 +915,7 @@ def methods_compare():
     # 所有方法现均支持单标的（共享同一套数据/时序IC/因子池），无需 Qlib。
     # 参考 IC 区间仅用于方法特性对比（示意），实际结果以后端训练产物为准。
     return {
-        "note": "5 种挖掘方法均支持单标的（CSV/Parquet + 时序 IC）；Alpha158 手工因子基线同时支持单标的时序与横截面 long 面板两种口径。参考值仅用于特性对比，实际结果以训练产物为准。",
+        "note": "★ 目标：让因子挖掘的样本外 IC 超过『Alpha158 手工因子 + LightGBM』基线。5 种挖掘方法均支持单标的（CSV/Parquet + 时序 IC）；Alpha158 与 Alpha158+LightGBM 基线都支持单标的时序与横截面 long 面板两种口径，且共用同一目标(close[t+h]/close[t]-1)与同一 IC 函数，样本外 IC 可直接横向比较。参考值仅用于特性对比，实际结果以训练产物为准。",
         "items": [
             {"method": "单标的 RL (PPO)", "tag": "single_asset", "ic": 0.1345, "rank_ic": 0.1644, "speed": "中", "needs_qlib": False, "single_asset": True, "color": "#2563eb"},
             {"method": "RL / HARLA", "tag": "harla", "ic": 0.0591, "rank_ic": 0.0678, "speed": "中", "needs_qlib": False, "single_asset": True, "color": "#7c3aed"},
@@ -892,6 +923,7 @@ def methods_compare():
             {"method": "GP 遗传规划", "tag": "gp", "ic": 0.0312, "rank_ic": 0.0388, "speed": "快", "needs_qlib": False, "single_asset": True, "color": "#ea580c"},
             {"method": "DSO 深度符号回归", "tag": "dso", "ic": 0.0387, "rank_ic": 0.0441, "speed": "中", "needs_qlib": False, "single_asset": True, "color": "#db2777"},
             {"method": "Alpha158 基线", "tag": "alpha158", "ic": 0.0762, "rank_ic": 0.0813, "speed": "快", "needs_qlib": False, "single_asset": True, "cross_section": True, "color": "#0d9488"},
+            {"method": "Alpha158 + LightGBM ★基线", "tag": "alpha158_lgbm", "ic": 0.1200, "rank_ic": 0.0922, "speed": "快", "needs_qlib": False, "single_asset": True, "cross_section": True, "is_baseline": True, "color": "#c2410c"},
         ],
     }
 
