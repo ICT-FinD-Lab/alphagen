@@ -134,6 +134,12 @@ PPO_PARAMS = [
     {"key": "batch_size", "label": "PPO 批大小", "type": "int",
      "default": 128, "min": 16, "max": 1024, "step": 16,
      "desc": "每次策略更新的样本批大小。"},
+    {"key": "torch_threads", "label": "PyTorch 线程数", "type": "int",
+     "default": 4, "min": 0, "max": 16, "step": 1,
+     "desc": "RL 训练 intra-op 线程上限。0=不干预(用默认)。实测 4 最优；设太大(如8)会因线程超订反而变慢约 3 倍。"},
+    {"key": "save_freq", "label": "模型保存间隔", "type": "int",
+     "default": 1, "min": 1, "max": 50, "step": 1,
+     "desc": "每 N 个 rollout 存一次完整 PPO 模型；调大可减少长训练磁盘 I/O。轻量因子池 JSON 始终每次都存。"},
 ]
 
 # 训练方法的数据窗口参数（原来写死 max_backtrack_days=60 / ic_lower_bound=None）

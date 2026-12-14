@@ -30,6 +30,11 @@ class AlphaEnvCore(gym.Env):
 
         self.eval_cnt = 0
 
+        # ★ 动作掩码缓存：_valid_action_types() 是 builder 状态的纯函数，
+        #   但 SB3 在每个 step 会调用两次（step 返回 + predict 前 action_masks）。
+        #   缓存并在状态变化时失效，消除这一倍的重复计算。
+        self._cached_valid: Optional[dict] = None
+
         self.render_mode = None
         self.reset()
 
@@ -42,6 +47,7 @@ class AlphaEnvCore(gym.Env):
         reseed_everything(seed)
         self._tokens = [BEG_TOKEN]
         self._builder = ExpressionBuilder()
+        self._cached_valid = None                 # 状态重置 → 缓存失效
         return self._tokens, self._valid_action_types()
 
     def step(self, action: Token) -> Tuple[List[Token], float, bool, bool, dict]:
@@ -52,6 +58,7 @@ class AlphaEnvCore(gym.Env):
         elif len(self._tokens) < MAX_EXPR_LENGTH:
             self._tokens.append(action)
             self._builder.add_token(action)
+            self._cached_valid = None              # builder 状态改变 → 缓存失效
             done = False
             reward = 0.0
         else:
@@ -75,6 +82,10 @@ class AlphaEnvCore(gym.Env):
             return 0.
 
     def _valid_action_types(self) -> dict:
+        # 命中缓存：同一 builder 状态下重复调用直接返回（SB3 每步调用两次）。
+        if self._cached_valid is not None:
+            return self._cached_valid
+
         valid_op_unary = self._builder.validate_op(UnaryOperator)
         valid_op_binary = self._builder.validate_op(BinaryOperator)
         valid_op_rolling = self._builder.validate_op(RollingOperator)
@@ -95,6 +106,7 @@ class AlphaEnvCore(gym.Env):
                 PairRollingOperator: valid_op_pair_rolling
             }
         }
+        self._cached_valid = ret
         return ret
 
     def valid_action_types(self) -> dict:

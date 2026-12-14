@@ -98,7 +98,7 @@ alphagen/
 │   │   └── feature_type.py    #   ★ FeatureType 枚举 + StockData 协议（鸭子类型契约，唯一真相源，零 qlib 依赖）
 │   ├── models/                #   alpha_pool / linear_alpha_pool（MseAlphaPool、MeanStdAlphaPool）
 │   ├── rl/                    #   env/core、env/wrapper（动作屏蔽）、policy（LSTM/Transformer/Decoder）
-│   └── utils/                 #   相关性（向量化 average-rank 秩 + 向量化 Pearson）、日志、随机种子、pytorch 工具
+│   └── utils/                 #   相关性（向量化 average-rank 秩 + 向量化 Pearson）、日志、随机种子、pytorch 工具、RL 线程治理(threads.py)
 ├── single_asset/              # ★ 挖掘核心（自研，主链路；single/cross 双口径）
 │   ├── data.py                #   CSV/Parquet/Feather 读取，单标的数据容器(N=1)，列名归一化(COLUMN_ALIASES 单一真相源)
 │   ├── validate.py            #   ★ 导入即校验：pandera 官方 schema 做数值/范围校验 + 双口径体检，返回 usable/errors/warnings/stats
@@ -137,6 +137,9 @@ alphagen/
 │   ├── test_perf_optimizations.py # 性能优化等价性（坐标下降最优性 + 向量化秩次与 scipy 逐元素一致）
 │   ├── test_alpha158_official.py # Qlib 官方 Alpha158 公式契约（158 因子名集合 + 数值语义）
 │   ├── test_policy_positional.py # 官方位置编码公式 + 策略网络"换脑子"工厂契约
+│   ├── test_rl_threads.py     #   RL 线程治理（CPU 核数决策/上限/幂等）
+│   ├── test_rl_action_mask_cache.py # 动作掩码缓存（同状态命中/变状态失效/校验只算一次）
+│   ├── test_rl_save_freq.py   #   RL 模型保存频率（save_freq + 因子池 JSON 始终写）
 │   └── test_coverage_contract.py # 前后端全覆盖契约（AGENTS.md 第二铁律守护）
 ├── pytest.ini                 # pytest 配置（隔离损坏的第三方插件）
 ├── requirements.txt           # Python 依赖（精简后仅主链路所需，Python 3.11 可用最新版）
@@ -165,7 +168,7 @@ cd web/frontend && pnpm install && cd ../..
 **安装后先跑测试确认环境健康**（非法数据校验、参数透传、前后端覆盖契约均有自动化守护）：
 
 ```bash
-python -m pytest tests/ -q          # 后端 116 项单元测试（含边界专项 + 官方 GP/LLM/IC/scipy/pandera/Alpha158 契约 + 性能优化等价性）
+python -m pytest tests/ -q          # 后端 128 项单元测试（含边界专项 + 官方 GP/LLM/IC/scipy/pandera/Alpha158 契约 + 性能优化等价性 + RL 性能专项）
 cd web/frontend && pnpm test        # 前端 22 项单元测试（vitest）
 ```
 
@@ -437,7 +440,7 @@ PYTHONPATH=. python -m single_asset.train --data <数据.csv> \
 - `openai==3.68.0`：LLM 主链路的官方 SDK（`OpenAI()` client），替代原手写 urllib；兼容任意 OpenAI-compatible 端点。
 - `numpy==2.4.6`：因绝对最新版 2.5.5 要求 Python ≥ 3.12，故锁定 3.11 可用最高版。
 - `lightgbm==4.7.0`：Alpha158 + LightGBM 强基线所需（`python -m pip install lightgbm`）；自带 scipy / narwhals 依赖。
-- `scipy==1.17.1`：IC / RankIC 的**官方统计基准库**——并列平均秩的语义以 `scipy.stats.rankdata(method="average")` 为准；主链路已改为纯 torch 向量化实现（见第 13 节性能优化），scipy 保留在单测中做逐元素交叉验证；Pearson 为向量化公式，与 `scipy.stats.pearsonr` 等价。
+- `scipy==1.17.1`：IC / RankIC 的**官方统计基准库**——并列平均秩的语义以 `scipy.stats.rankdata(method="average")` 为准；主链路已改为纯 torch 向量化实现（见第 17 节性能优化），scipy 保留在单测中做逐元素交叉验证；Pearson 为向量化公式，与 `scipy.stats.pearsonr` 等价。
 - `pandera==0.26.0`：数据导入校验的**官方 schema 库**——`single_asset/validate.py` 用 `pandera.DataFrameSchema`（`coerce` + `Check.gt/ge` + `isfinite`）拦截非数值/inf/非法价格，业务诊断（OHLC 逻辑、行数、面板覆盖率、口径推荐）仍是 pandas。
 - **Qlib 依赖已彻底移除**：此前 `qlib==0.0.2.dev20` 实为冒牌包（来自 Q-Engineering，非微软官方），且仅实验性横截面脚本引用。这些脚本连同 `alphagen_qlib/` 数据层已在源码精简中全部删除，主链路 4 算法 + Web 完全不依赖任何 qlib 包。Alpha158 公式定义已作为官方常量保留在 `alpha158_official.py`，计算用 pandas 适配 CSV/Parquet 数据栈。
 - **「尽可能换官方库」落地清单**（保留领域核心自研，其余尽量用官方实现）：
@@ -530,7 +533,7 @@ PYTHONPATH=. python -m single_asset.train --data <数据.csv> \
 
 | 层面 | 框架 | 运行命令 | 覆盖范围 |
 |---|---|---|---|
-| 后端 | pytest + FastAPI TestClient | `python -m pytest tests/ -q` | 116 项：数据校验全部边界（缺列/非数值/负价格/行数不足/恒定价/标的不足/面板稀疏/日期异常）+ 边界专项 23 项（inf/NaN/空数据/单行/大小写列名/零成交量/MIN_ROWS 与 RECOMMENDED_ROWS 精确阈值/横截面日期阈值/数据容器构造期抛错/404/日期越界回退/缺省参数）、官方 gplearn GP 引擎专项（表达式树翻译/非法输入拒绝/预计算特征/single+cross 端到端）、官方 openai SDK 专项（SDK 调用路径/base_url 归一化/响应解析/空响应拒绝）、性能优化等价性 4 项（坐标下降全局最优 + 向量化秩次与 scipy 逐元素一致）、列名别名归一化、上传 400 拦截且不落盘、校验端点三模式、命令构建与参数真实消费、脚本 flag 接受度、4 算法范围与双口径契约 |
+| 后端 | pytest + FastAPI TestClient | `python -m pytest tests/ -q` | 128 项：数据校验全部边界（缺列/非数值/负价格/行数不足/恒定价/标的不足/面板稀疏/日期异常）+ 边界专项 23 项（inf/NaN/空数据/单行/大小写列名/零成交量/MIN_ROWS 与 RECOMMENDED_ROWS 精确阈值/横截面日期阈值/数据容器构造期抛错/404/日期越界回退/缺省参数）、官方 gplearn GP 引擎专项（表达式树翻译/非法输入拒绝/预计算特征/single+cross 端到端）、官方 openai SDK 专项（SDK 调用路径/base_url 归一化/响应解析/空响应拒绝）、性能优化等价性 4 项（坐标下降全局最优 + 向量化秩次与 scipy 逐元素一致）、RL 性能专项 12 项（线程数决策/幂等 + 动作掩码缓存正确性 + save_freq 保存频率）、列名别名归一化、上传 400 拦截且不落盘、校验端点三模式、命令构建与参数真实消费、脚本 flag 接受度、4 算法范围与双口径契约 |
 | 前端 | vitest + jsdom + testing-library | `cd web/frontend && pnpm test` | 22 项：API 校验报告结构化错误解析（含上传被拒 report 透传、detail 为纯字符串、非 JSON body、report=null、业务失败 ok:false）、validateData 路径编码、校验报告卡片对非法/合格数据的展示与展开、ModeBlock 单口径边界（无问题/stats 缺失/未知 recommend/超多统计项截断为 8） |
 
 **关键守护点**：
@@ -560,9 +563,19 @@ PYTHONPATH=. python -m single_asset.train --data <数据.csv> \
 - **方案**：改为纯 torch 批量 average-rank——稳定排序后对并列组用 scatter 聚合求平均秩，NaN 填 +inf 排末尾再清零。语义与 scipy 官方 `rankdata(method="average")` 逐元素一致（含大量并列与 NaN，测试 max_err=0）。scipy 保留在单测中做交叉验证。
 - **结果**：`batch_spearmanr(300×50)` 从 **1.307s/50次 → 0.097s/50次（13.5×）**。
 
-### 17.3 评估后未采纳的优化
+### 17.3 RL 训练专项优化（约 34%）
 
-- **表达式求值缓存**：实测单次 `evaluate_alpha` 仅约 0.15ms，叠加上述优化后边际收益极低，而缓存状态失效会带来正确性风险，故不引入。
-- **RL 训练**：profile 显示热点在 SB3 的 `collect_rollouts` 与策略网络前向（神经推理固有开销），因子池优化后已不进前 22 位；import torch/dynamo 的一次性冷启动约 1.9s，在多轮训练中摊薄。
+对 `MaskablePPO.learn` 单独 profile（`learn` 占训练 71%，其中 `collect_rollouts` 与 `train` 各半）后，做了三项实测有效的优化，均不改变挖掘语义：
 
-**正确性守护**：`tests/test_perf_optimizations.py`（4 项）断言坐标下降解的目标值不劣于 Adam、退化矩阵不产生 NaN、批量秩次与 scipy 逐元素一致、Spearman 输出有限且落在 [-1,1]。所有优化均不改变对外 IC 契约，端到端 GP（300 步 0.96s）/ LLM（60 步 0.39s）/ RL 结果正常。
+- **(a) PyTorch 线程数治理（最大头）**：SB3 的 PPO 是小批量 backward + batch=1 单条前向，不适合「一核一线程」。实测同一 4096 步任务：8 线程 **22.3s**（超订灾难）、默认 5 线程 **10.2s**、4 线程 **8.9s**，配合 inter-op=1 降到 **7.6s（约 34%）**。新增 `alphagen/utils/threads.py`，`train.py` 入口按 `min(CPU核数, 上限4)` 自动设置 intra-op 线程、inter-op 固定 1；前端暴露 `torch_threads`（0=不干预）与 `save_freq` 两个可调参数。
+- **(b) 动作掩码缓存**：`_valid_action_types()` 是表达式 builder 状态的纯函数，但 SB3 每步调用两次（`step` 返回 + `predict` 前）。在 `AlphaEnvCore` 缓存结果，仅在 `reset`/`add_token` 时失效，实测直测 20 步内 41 次调用中 26 次命中缓存（计算量减半以上）。
+- **(c) 模型保存频率可配置**：`EvalCallback` 原本每个 rollout 都 `model.save`（含优化器状态，4~6ms/次），新增 `save_freq` 控制完整模型保存间隔；轻量因子池 JSON 仍每个 rollout 都写，保留完整快照。
+
+### 17.4 评估后未采纳的优化（诚实记录）
+
+- **表达式求值缓存**：单次 `evaluate_alpha` 仅约 0.15ms，收益远低于状态失效风险，不引入。
+- **策略网络 forward 轻量化**：拆解实测 `beg/cat/long` 仅占 1.6%、`emb+pos` 占 4%，**94% 是 `torch.lstm` 的 C++ kernel**——Python 层微优化无价值且会改变数值语义，不碰。
+- **`torch.compile`**：本次 2048 步短任务首次编译约 16s，稳态单条前向 251us 反而慢于 eager（221us，LSTM 是 memory-bound，inductor 无收益），不接入。
+- **import 冷启动**：`torch._dynamo/inductor` 首次 import 约 1.7s 是一次性成本，多轮训练摊薄；Web 以子进程训练，每次调用独立进程无法跨训练摊薄，但相对训练本身占比小。
+
+**正确性守护**：`test_perf_optimizations.py`（4 项，坐标下降最优性 / 退化矩阵 / 秩次与 scipy 逐元素一致 / Spearman 范围）+ `test_rl_threads.py`（5 项）+ `test_rl_action_mask_cache.py`（4 项）+ `test_rl_save_freq.py`（3 项）。所有优化均不改变对外 IC 契约与动作合法性，端到端 GP（300 步 0.96s）/ LLM（60 步 0.39s）/ RL 结果正常。

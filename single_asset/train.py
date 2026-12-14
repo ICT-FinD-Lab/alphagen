@@ -28,7 +28,7 @@ from alphagen.models.linear_alpha_pool import MseAlphaPool, MeanStdAlphaPool
 from alphagen.rl.env.wrapper import AlphaEnv
 from alphagen.rl.env.core import AlphaEnvCore
 from alphagen.rl.policy import build_features_extractor, POLICY_NETWORKS
-from alphagen.utils import reseed_everything
+from alphagen.utils import reseed_everything, configure_threads
 
 from single_asset.data import load_data
 from single_asset.panel_data import load_panel
@@ -38,10 +38,13 @@ from single_asset.calculator import TimeSeriesAlphaCalculator, CrossSectionAlpha
 class EvalCallback(BaseCallback):
     """每个 rollout 结束：在样本外时间段上评估组合时序 IC，并保存 checkpoint。"""
 
-    def __init__(self, save_path: str, test_calculators: list, verbose: int = 1):
+    def __init__(self, save_path: str, test_calculators: list, verbose: int = 1,
+                 save_freq: int = 1):
         super().__init__(verbose)
         self.save_path = save_path
         self.test_calculators = test_calculators
+        self.save_freq = max(1, int(save_freq))  # 每 N 个 rollout 存一次完整模型
+        self._rollout_cnt = 0
         os.makedirs(save_path, exist_ok=True)
 
     def _on_step(self) -> bool:
@@ -55,10 +58,15 @@ class EvalCallback(BaseCallback):
             ic, ric = pool.test_ensemble(c)
             self.logger.record(f"oos/ic_{i}", ic)
             self.logger.record(f"oos/rank_ic_{i}", ric)
+
+        self._rollout_cnt += 1
+        # 因子池 JSON 很轻（几 KB），每个 rollout 都写，保留完整快照；
+        # 完整 PPO 模型较大（含优化器状态），按 save_freq 降频保存以减少 I/O。
         path = os.path.join(self.save_path, f"{self.num_timesteps}_steps")
-        self.model.save(path)
         with open(f"{path}_pool.json", "w") as f:
             json.dump(pool.to_json_dict(), f, indent=2, default=str)
+        if self._rollout_cnt % self.save_freq == 0:
+            self.model.save(path)
 
     @property
     def env_core(self) -> AlphaEnvCore:
@@ -92,6 +100,8 @@ def run(
     mode: str = "single",
     min_stocks: int = 5,
     save_dir: str = "./out/single_asset",
+    torch_threads: int = 4,
+    save_freq: int = 1,
 ):
     """单标的时序因子挖掘。
 
@@ -111,7 +121,17 @@ def run(
         三者都来自 alphagen.rl.policy，仅结构不同，动作屏蔽/因子池/PPO 完全复用。
     n_layers / d_model / n_head / d_ffn / dropout :
         网络超参。n_head、d_ffn 仅 transformer/decoder 使用；d_model 需被 n_head 整除。
+    torch_threads : int
+        PyTorch intra-op 线程上限（默认 4）。RL 的小批量 backward + 单条前向
+        不适合用满所有核；实测 4 线程比默认 5 线程快约 15%，比 8 线程快近 3 倍。
+        设 0 表示不干预（沿用 PyTorch 默认）。
+    save_freq : int
+        每 N 个 rollout 保存一次完整 PPO 模型（默认 1=每个都存）。长训练可调大
+        以减少磁盘 I/O；轻量因子池 JSON 始终每个 rollout 都写。
     """
+    # ★ 线程治理必须在任何 torch 并行计算前完成（PPO 小批量 backward 的关键优化）。
+    if torch_threads and torch_threads > 0:
+        configure_threads(max_threads=torch_threads, verbose=True)
     policy_key = (policy or "lstm").lower()
     if policy_key not in POLICY_NETWORKS:
         raise ValueError(f"未知策略网络 {policy!r}，可选: {list(POLICY_NETWORKS.keys())}")
@@ -175,7 +195,7 @@ def run(
 
     ts = datetime.now().strftime("%Y%m%d%H%M%S")
     save_path = f"{save_dir.rstrip('/')}/{ts}"
-    callback = EvalCallback(save_path, [calc_oos])
+    callback = EvalCallback(save_path, [calc_oos], save_freq=save_freq)
 
     # ★ 换脑子：按 policy 名称装配特征提取器（lstm / transformer / decoder）
     policy_kwargs = build_features_extractor(

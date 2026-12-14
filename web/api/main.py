@@ -543,11 +543,14 @@ def _policy_args(params: Dict[str, Any]) -> List[str]:
 
 
 def _ppo_args(params: Dict[str, Any]) -> List[str]:
-    """PPO 优化器超参，两个 RL 方法共用（原来写死在脚本里）。"""
+    """PPO 优化器超参 + RL 性能开关（原来写死在脚本里）。"""
     return [
         "--gamma", str(params.get("gamma", 1.0)),
         "--ent_coef", str(params.get("ent_coef", 0.01)),
         "--batch_size", str(int(params.get("batch_size", 128))),
+        # RL 性能：intra-op 线程上限（4 是实测拐点）+ 完整模型保存频率
+        "--torch_threads", str(int(params.get("torch_threads", 4))),
+        "--save_freq", str(int(params.get("save_freq", 1))),
     ]
 
 
