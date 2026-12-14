@@ -19,7 +19,7 @@ from typing import Any, Dict, List
 
 from fastapi import FastAPI, UploadFile, File, HTTPException, Body
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 
 # 让后端能 import alphagen 包
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -43,6 +43,7 @@ app.add_middleware(
 )
 
 DATA_DIR = REPO_ROOT / "data_uploads"
+MAX_UPLOAD_BYTES = 50 * 1024 * 1024  # 单文件上传上限 50MB，防 OOM
 DATA_DIR.mkdir(exist_ok=True)
 OUT_DIR = REPO_ROOT / "out"
 DEMO_DIR = Path(__file__).resolve().parent / "demo"
@@ -69,8 +70,18 @@ class EvaluateRequest(BaseModel):
 
 class GenerateDataRequest(BaseModel):
     filename: str = "demo_ohlcv.csv"
-    n_days: int = 1200
+    n_days: int = Field(default=1200, ge=30, le=100000)
     fmt: str = "csv"          # csv / parquet
+
+    @field_validator("filename")
+    @classmethod
+    def _safe_filename(cls, v: str) -> str:
+        # 拒绝路径遍历：只保留纯文件名，防止写到 DATA_DIR 之外
+        name = Path(v or "").name
+        if not name or name in (".", ".."):
+            return "generated.csv"
+        return name
+
     seed: int = 42
     start: str = "2018-01-01"
     drift: float = 0.0003     # GBM 日漂移
@@ -340,11 +351,27 @@ def _validate_uploaded(df) -> Dict[str, Any]:
 async def data_upload(file: UploadFile = File(...)):
     safe = Path(file.filename or "upload.csv").name
     dest = DATA_DIR / safe
-    content = await file.read()
-    # 先写临时文件再校验，避免污染正式目录
+    # 流式分块读取并限制总大小，防止恶意大文件一次性读入内存导致 OOM
     tmp = DATA_DIR / ("__uploading__" + safe)
-    with open(tmp, "wb") as f:
-        f.write(content)
+    total = 0
+    try:
+        with open(tmp, "wb") as f:
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > MAX_UPLOAD_BYTES:
+                    f.close()
+                    tmp.unlink(missing_ok=True)
+                    raise HTTPException(
+                        413,
+                        f"文件超过 {MAX_UPLOAD_BYTES // (1024 * 1024)}MB 上限，已拒绝",
+                    )
+                f.write(chunk)
+    except HTTPException:
+        raise
+
     try:
         from single_asset.data import read_frame
         df = read_frame(tmp)
@@ -419,7 +446,7 @@ def data_generate(req: GenerateDataRequest):
         "open": open_, "high": high, "low": low,
         "close": close, "volume": volume, "vwap": (high + low + close) / 3,
     })
-    name = req.filename
+    name = Path(req.filename).name  # 纵深防御：即使 validator 被绕过也只取纯文件名
     if req.fmt == "parquet":
         if not name.endswith(".parquet"):
             name = name.rsplit(".", 1)[0] + ".parquet"
