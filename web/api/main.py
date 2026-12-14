@@ -792,16 +792,33 @@ def train_stop(task_id: str):
 def pool_list():
     items = []
     if OUT_DIR.exists():
-        for p in sorted(OUT_DIR.rglob("*_pool.json")):
+        # 两类产物：挖掘因子池 *_pool.json + 强基线 alpha158_lgbm_*.json
+        # 基线是"要超越的目标"，必须与因子池一同展示，否则用户看不到基线结果。
+        seen: set[str] = set()
+        candidates = list(OUT_DIR.rglob("*_pool.json")) + list(OUT_DIR.rglob("alpha158_lgbm_*.json"))
+        for p in sorted(candidates):
+            if str(p) in seen:
+                continue
+            seen.add(str(p))
             try:
                 d = json.loads(p.read_text())
-                exprs = d.get("exprs", [])
+                is_baseline = "top_features" in d and "exprs" not in d
+                if is_baseline:
+                    size = len(d.get("top_features", []))
+                    best_ic = d.get("oos_ic")
+                    kind = "baseline"
+                else:
+                    exprs = d.get("exprs", [])
+                    size = len(exprs)
+                    best_ic = d.get("best_ic_ret")
+                    kind = "pool"
                 items.append({
                     "path": str(p),
                     "name": p.name,
-                    "size": len(exprs),
-                    "best_ic": _fmt_num(d.get("best_ic_ret")),
+                    "size": size,
+                    "best_ic": _fmt_num(best_ic),
                     "modified": datetime.fromtimestamp(p.stat().st_mtime).isoformat(),
+                    "kind": kind,
                 })
             except Exception:
                 pass
@@ -828,17 +845,40 @@ def pool_detail(path: str):
     weights = d.get("weights", [])
     ics = d.get("ics_ret", [])
     rows = []
-    for i, e in enumerate(exprs):
-        rows.append({
-            "index": i,
-            "expr": str(e),
-            "weight": _fmt_num(weights[i], 5) if i < len(weights) else None,
-            "ic": _fmt_num(ics[i], 4) if i < len(ics) else None,
-        })
+    if exprs:
+        for i, e in enumerate(exprs):
+            rows.append({
+                "index": i,
+                "expr": str(e),
+                "weight": _fmt_num(weights[i], 5) if i < len(weights) else None,
+                "ic": _fmt_num(ics[i], 4) if i < len(ics) else None,
+            })
+        kind = "pool"
+        best_ic = d.get("best_ic_ret")
+        eval_cnt = d.get("eval_cnt")
+    elif "top_features" in d:
+        # Alpha158+LGBM 基线：无表达式池，用特征重要性作为明细展示
+        kind = "baseline"
+        best_ic = d.get("oos_ic")
+        eval_cnt = d.get("n_oos")
+        for i, item in enumerate(d.get("top_features", [])):
+            if isinstance(item, (list, tuple)) and len(item) >= 2:
+                fname, imp = item[0], item[1]
+            elif isinstance(item, dict):
+                fname = item.get("feature") or item.get("name")
+                imp = item.get("importance") or item.get("weight")
+            else:
+                continue
+            rows.append({"index": i, "expr": str(fname), "weight": _fmt_num(imp, 5), "ic": None})
+    else:
+        kind = "unknown"
+        best_ic = d.get("best_ic_ret")
+        eval_cnt = d.get("eval_cnt")
     return {
         "name": p.name,
-        "best_ic": _fmt_num(d.get("best_ic_ret")),
-        "eval_cnt": d.get("eval_cnt"),
+        "kind": kind,
+        "best_ic": _fmt_num(best_ic),
+        "eval_cnt": eval_cnt,
         "rows": rows,
     }
 
@@ -915,7 +955,10 @@ def backtest_run(req: BacktestRequest):
         ann = int(req.params.get("ann", 252))
         sharpe = float(np.mean(strat_ret) / (np.std(strat_ret) + 1e-9) * ann ** 0.5)
         total_return = float(equity[-1] - 1)
-        annual_return = float(equity[-1] ** (ann / max(n, 1)) - 1)
+        # 负数的小数幂会产生复数（如 -0.05 ** 0.21），float() 抛 TypeError。
+        # 极端亏损/脏数据下 equity 可能 <= 0，钳到 0 表示"本金亏光"，年化 -100%。
+        final_equity = max(float(equity[-1]), 0.0)
+        annual_return = float(final_equity ** (ann / max(n, 1)) - 1)
         drawdown = equity / np.maximum.accumulate(equity) - 1
         max_dd = float(drawdown.min())
         step = max(1, n // 160)
