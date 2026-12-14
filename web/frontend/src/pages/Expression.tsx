@@ -30,6 +30,7 @@ export default function Expression() {
   const [horizon, setHorizon] = React.useState(5)
   const [icPeriod, setIcPeriod] = React.useState(20)
   const [backtrack, setBacktrack] = React.useState(60)
+  const [trainEnd, setTrainEnd] = React.useState("")
   const [dataFile, setDataFile] = React.useState("")
   const [dataFiles, setDataFiles] = React.useState<string[]>([])
   const [parseState, setParseState] = React.useState<{ ok: boolean; msg: string } | null>(null)
@@ -57,7 +58,7 @@ export default function Expression() {
       const v = await api.parse(expr)
       setParseState({ ok: v.ok, msg: v.ok ? `合法：${v.expression}` : v.error })
       if (!v.ok) return
-      const r = await api.evaluate({ expression: expr, data: dataFile, target_horizon: horizon, ic_period: icPeriod, max_backtrack_days: backtrack })
+      const r = await api.evaluate({ expression: expr, data: dataFile, target_horizon: horizon, ic_period: icPeriod, max_backtrack_days: backtrack, train_end: trainEnd })
       setResult(r)
     } finally {
       setEvaluating(false)
@@ -174,6 +175,10 @@ export default function Expression() {
               <div className="flex items-center gap-2">
                 <Label className="text-xs whitespace-nowrap">回看天数</Label>
                 <Input type="number" className="h-8 w-16 text-xs" value={backtrack} min={20} max={120} onChange={(e) => setBacktrack(parseInt(e.target.value) || 60)} />
+              </div>
+              <div className="flex items-center gap-2">
+                <Label className="text-xs whitespace-nowrap">评价截止日</Label>
+                <Input className="h-8 w-28 text-xs" placeholder="全区间" value={trainEnd} onChange={(e) => setTrainEnd(e.target.value)} />
               </div>
               <div className="flex items-center gap-2">
                 <Label className="text-xs whitespace-nowrap">数据</Label>

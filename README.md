@@ -346,7 +346,7 @@ PYTHONPATH=. python -m single_asset.train --data <数据.csv> \
 
 `catalog.py` 把每个方法的所有参数结构化描述（key / 类型 / 默认值 / 范围 / 说明），前端据此动态渲染表单；后端 `main.py` 的 `_build_command()` 把表单值转成命令行参数（API key 等关键信息走环境变量，不进命令行明文）。
 
-> 结论：**后端暴露的每一个可调参数，前端都能设置，且都真实传到训练进程**。这是经过「前后端功能覆盖审查」和「全参数前端可配置改造」两轮审计保证的。
+> 结论：**后端暴露的每一个可调参数，前端都能设置，且都真实生效**。这是经过三层审计保证的：① 每个训练方法的「`catalog.py` 暴露 → `_build_command` 传参 → CLI/函数签名接收」三方拉平对比，零遗漏、零死参数；② 反向核对后端 CLI 定义的参数全集均被前端覆盖（唯一例外是 `train.py` 的 `csv` 向后兼容别名，无需单独暴露）；③ 非训练端点同步核对——回测页只保留 `/api/backtest/run` 真实消费的 4 个参数（`open_cost/close_cost/z_clip/ann`），多股票 TopkDropout 的 `benchmark/top_k/n_drop/deal/min_cost` 属 `backtest.py` 独立脚本、不在 Web 暴露，避免"改了不生效"的假控件；表达式实验室补齐了 `train_end`（评价截止日）控件。
 
 ---
 

@@ -354,16 +354,14 @@ METHODS: List[Dict[str, Any]] = [
 ]
 
 # ---------------------------------------------------------------------------
-# 3. 回测参数（QlibBacktest）
+# 3. 单标的择时回测参数（/api/backtest/run 真实消费的字段）
+# 说明：Web 回测是「单标的择时」引擎，只消费下面 4 个字段。
+#       多股票 TopkDropout 回测（benchmark/top_k/n_drop/deal/min_cost）由
+#       backtest.py 独立脚本提供，不在 Web 看板暴露，避免假控件误导。
 # ---------------------------------------------------------------------------
 BACKTEST_PARAMS = [
-    {"key": "benchmark", "label": "基准指数", "type": "str", "default": "SH000300", "desc": "业绩比较基准"},
-    {"key": "top_k", "label": "持仓数 TopK", "type": "int", "default": 50, "min": 1, "max": 500, "step": 1, "desc": "每日持有股票数"},
-    {"key": "n_drop", "label": "每日换出数", "type": "int", "default": 5, "min": 1, "max": 100, "step": 1, "desc": "TopkDropout 换手控制"},
-    {"key": "deal", "label": "成交价", "type": "select", "default": "close", "options": ["close", "open", "vwap"], "desc": "成交价格类型"},
-    {"key": "open_cost", "label": "买入费率", "type": "float", "default": 0.0015, "min": 0, "max": 0.05, "step": 0.0001, "desc": "开仓成本"},
-    {"key": "close_cost", "label": "卖出费率", "type": "float", "default": 0.0015, "min": 0, "max": 0.05, "step": 0.0001, "desc": "平仓成本"},
-    {"key": "min_cost", "label": "最低佣金", "type": "float", "default": 5.0, "min": 0, "max": 100, "step": 1, "desc": "单笔最低手续费（Qlib 多股票模式；单标的择时未使用）"},
+    {"key": "open_cost", "label": "买入费率", "type": "float", "default": 0.0015, "min": 0, "max": 0.05, "step": 0.0001, "desc": "开仓成本（按换手计入净收益）"},
+    {"key": "close_cost", "label": "卖出费率", "type": "float", "default": 0.0015, "min": 0, "max": 0.05, "step": 0.0001, "desc": "平仓成本（按换手计入净收益）"},
     {"key": "z_clip", "label": "信号截断", "type": "float", "default": 3.0, "min": 1.0, "max": 6.0, "step": 0.5, "desc": "单标的择时：z-score 截断阈值，再经 tanh 映射为仓位"},
     {"key": "ann", "label": "年化交易日", "type": "int", "default": 252, "min": 52, "max": 365, "step": 1, "desc": "年化夏普/收益所用交易日数；加密可设 365"},
 ]

@@ -62,7 +62,7 @@ class EvaluateRequest(BaseModel):
     expression: str
     data: str = ""            # 数据文件名(相对 DATA_DIR)或绝对路径；空则用示例数据
     target_horizon: int = 5
-    train_end: str = "2023-12-31"
+    train_end: str = ""       # 评价截止日；留空=用数据全区间
     ic_period: int = 20       # 滚动 IC / ICIR 周期
     max_backtrack_days: int = 60
 
