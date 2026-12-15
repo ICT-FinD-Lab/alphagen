@@ -103,7 +103,7 @@ Windows（双击 `web\start.bat`，或在项目根目录执行）：
 web\start.bat
 ```
 
-Windows 脚本会新开两个窗口分别跑后端与前端，日志写到 `logs\agen_api.log` 与 `logs\agen_fe.log`（对应 `start.sh` 的 `/tmp`）；关闭这两个窗口（或按脚本提示用 `taskkill`）即停止。访问地址与上面相同。
+Windows 脚本会自动探测 Python / pnpm，缺依赖时给出明确提示并停留（不会一闪而过）；随后新开两个窗口分别跑后端与前端，实时日志直接显示在这两个窗口里。关闭这两个窗口即停止服务。访问地址与上面相同。若双击后窗口一闪而过，请改用 cmd 在根目录执行 `web\start.bat` 查看报错。
 
 产物（`*_pool.json`、`alpha158_lgbm_*.json`、`naive_*.json`）默认在 `./out/single_asset/`。
 
