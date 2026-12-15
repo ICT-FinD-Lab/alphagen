@@ -7,8 +7,8 @@
 
 设计约束（遵守项目铁律与安全要求）：
   1. 零新增依赖：用 Python 标准库 urllib，不引入 requests。
-  2. API Key 只从环境变量读取（HITHINK_FINANCE_API_KEY，兼容 FUYAO_TOKEN/API_KEY），
-     或由前端 sensitive 输入本次传入；绝不写日志、绝不落盘、绝不作为响应回显。
+  2. API Key（以及所有用户参数/常量）一律由前端传入：后端绝不读取环境变量、
+     绝不提供隐藏默认值、绝不写日志、绝不落盘、绝不作为响应回显。
   3. 响应信封统一为 {code, message, request_id, data}，code!=0 即业务错误。
   4. HTTP 访问点收敛到 _http_get 单函数，单测用 monkeypatch 替换，永不真连外网。
   5. 毫秒时间戳按 Asia/Shanghai（UTC+8）解释为 yyyy-MM-dd，与平台日期列一致。
@@ -16,7 +16,6 @@
 from __future__ import annotations
 
 import json
-import os
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -31,9 +30,6 @@ PATH_SNAPSHOT = "/api/a-share/prices/snapshot"
 # 中国 A 股统一 UTC+8，无夏令时；用固定偏移避免 zoneinfo 时区库依赖。
 CST = timezone(timedelta(hours=8))
 
-# fuyao 官方约定的兼容环境变量（官方首选 HITHINK_FINANCE_API_KEY）
-_KEY_ENV_VARS = ("HITHINK_FINANCE_API_KEY", "FUYAO_TOKEN", "API_KEY")
-
 # 可注入的 HTTP GET 函数签名：(url, headers, timeout) -> dict
 HttpGet = Callable[[str, Dict[str, str], int], Dict[str, Any]]
 
@@ -46,17 +42,14 @@ class FuyaoError(RuntimeError):
         self.code = code
 
 
-def resolve_api_key(explicit: Optional[str] = None) -> Optional[str]:
-    """解析 API Key：显式传入优先，其次环境变量。仅返回 key 本身，不做任何日志。"""
-    for candidate in (explicit, *(os.environ.get(k) for k in _KEY_ENV_VARS)):
-        if candidate and str(candidate).strip():
-            return str(candidate).strip()
+def normalize_api_key(explicit: Optional[str]) -> Optional[str]:
+    """规范化前端传入的 API Key。唯一读取源是前端参数，绝无环境变量/默认值回退。
+
+    空值返回 None；调用方应据此返回 400，由用户在前端填入 Key 后重试。
+    """
+    if explicit and str(explicit).strip():
+        return str(explicit).strip()
     return None
-
-
-def key_configured(explicit: Optional[str] = None) -> bool:
-    """仅返回是否配置了 key（供 /status 端点用），绝不返回 key 或掩码以外的信息。"""
-    return resolve_api_key(explicit) is not None
 
 
 def mask_key(key: Optional[str]) -> str:
@@ -112,7 +105,7 @@ def _call(
 ) -> Dict[str, Any]:
     """带鉴权调用一个 REST 端点，解信封并返回 data；code!=0 抛 FuyaoError。"""
     if not api_key:
-        raise FuyaoError("未配置 API Key：请在环境变量设置 HITHINK_FINANCE_API_KEY，或在页面填入本次 Key")
+        raise FuyaoError("未配置 API Key：请在页面填入 API Key 后重试（本次使用，不会保存）")
     query = urllib.parse.urlencode({k: v for k, v in params.items() if v is not None})
     url = f"{BASE_URL}{path}?{query}"
     # key 只放在请求头，绝不拼进 URL/日志/异常消息

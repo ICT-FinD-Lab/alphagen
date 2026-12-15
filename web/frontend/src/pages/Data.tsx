@@ -239,22 +239,25 @@ export function FuyaoCard({
   onChange: (v: Record<string, any>) => void
   onFetched: (d: any) => void
 }) {
-  const [status, setStatus] = React.useState<{ configured: boolean; key_masked: string; env_var: string } | null>(null)
   const [query, setQuery] = React.useState("")
   const [hits, setHits] = React.useState<any[]>([])
   const [searching, setSearching] = React.useState(false)
   const [busy, setBusy] = React.useState(false)
   const [err, setErr] = React.useState("")
 
-  React.useEffect(() => {
-    api.fuyaoStatus().then((d) => setStatus(d)).catch(() => {})
-  }, [])
+  // API Key 状态完全由前端本地维护：不向后端查询（后端从不读环境变量）。
+  const apiKey = String(values.api_key ?? "")
+  const configured = apiKey.trim().length > 0
+  const keyMasked = configured
+    ? (apiKey.length <= 6 ? "***" : apiKey.slice(0, 3) + "***" + apiKey.slice(-3))
+    : ""
 
   async function search() {
     if (!query.trim()) return
+    if (!configured) { setErr("请先在下方填入 API Key（本次使用，不会保存）"); return }
     setSearching(true); setErr("")
     try {
-      const d = await api.fuyaoSearch(query.trim(), 10, values.api_key || "")
+      const d = await api.fuyaoSearch(query.trim(), apiKey, 10)
       setHits(d.items || [])
     } catch (e: any) {
       setErr(e.message || "检索失败"); setHits([])
@@ -262,6 +265,7 @@ export function FuyaoCard({
   }
 
   async function fetchKlines() {
+    if (!configured) { setErr("请先在下方填入 API Key（本次使用，不会保存）"); return }
     setBusy(true); setErr("")
     try {
       const d = await api.fuyaoFetch(values)
@@ -280,9 +284,9 @@ export function FuyaoCard({
         </CardTitle>
         <CardDescription className="flex items-center gap-1.5">
           <KeyRound className="h-3.5 w-3.5" />
-          {status?.configured
-            ? <>API Key 已配置（{status.key_masked || "环境变量"}）· 历史 K 线含真实成交额 amount</>
-            : <>未检测到 API Key：设置环境变量 {status?.env_var || "HITHINK_FINANCE_API_KEY"} 或在下方填入（仅本次使用）</>}
+          {configured
+            ? <>API Key 已填入（{keyMasked}）· 仅本次使用不保存 · 历史 K 线含真实成交额 amount</>
+            : <>请在下方填入 API Key（本次使用，不会保存）；后端不读取任何环境变量</>}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
@@ -336,7 +340,7 @@ export function FuyaoCard({
                 <Input
                   type={p.sensitive ? "password" : "text"}
                   className="mt-1 h-8 text-xs"
-                  placeholder={p.sensitive && status?.configured ? "留空用环境变量" : ""}
+                  placeholder={p.sensitive ? "必填：本次使用的 API Key" : ""}
                   value={values[p.key] ?? p.default}
                   onChange={(e) => onChange({ ...values, [p.key]: e.target.value })}
                 />

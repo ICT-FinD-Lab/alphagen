@@ -373,8 +373,8 @@ DATA_GEN_PARAMS = [
 FUYAO_FETCH_PARAMS = [
     {"key": "thscode", "label": "标的 thscode", "type": "str", "default": "600519.SH",
      "desc": "同花顺代码，如 600519.SH；可用下方标的检索获取"},
-    {"key": "api_key", "label": "API Key（可选）", "type": "str", "default": "",
-     "sensitive": True, "desc": "留空则读服务端环境变量 HITHINK_FINANCE_API_KEY；仅本次请求使用，不保存"},
+    {"key": "api_key", "label": "API Key（必填）", "type": "str", "default": "",
+     "sensitive": True, "desc": "由前端本次传入，后端不读取任何环境变量；仅本次请求使用，不保存"},
     {"key": "start", "label": "起始日期", "type": "str", "default": "2018-01-01"},
     {"key": "end", "label": "结束日期", "type": "str", "default": "",
      "desc": "留空=今天；单只历史 K 线窗口最长 10 年"},

@@ -118,7 +118,7 @@ alphagen/
 │   │   ├── main.py            #     所有 REST API（数据/表达式/训练/因子池/回测/对比/配置）
 │   │   ├── catalog.py         #     后端能力目录：把全部可调参数结构化描述给前端
 │   │   ├── config_store.py    #     运行时全局配置持久化（runtime_config.json → AG_* 环境变量）
-│   │   ├── fuyao.py           #     ★ 同花顺金融数据服务取数：标的检索 + 历史K线（urllib 零新依赖，key 不落盘）
+│   │   ├── fuyao.py           #     ★ 同花顺金融数据服务取数：标的检索 + 历史K线（urllib 零新依赖；参数/key 仅前端传入，零环境变量读取）
 │   │   ├── runlog.py          #     ★ 回测执行轨迹 StageTracer + 中间量快照 make_trace
 │   │   └── demo/              #     示例数据、示例因子池、训练任务日志
 │   ├── frontend/              #   React + Vite + TypeScript + Tailwind + shadcn 前端
@@ -186,8 +186,8 @@ cd web/frontend && pnpm install && cd ../..
 **安装后先跑测试确认环境健康**（非法数据校验、参数透传、前后端覆盖契约均有自动化守护）：
 
 ```bash
-python -m pytest tests/ -q          # 后端 256 项单元测试（含边界专项 + 官方 GP/LLM/IC/scipy/pandera/Alpha158 契约 + 性能优化等价性 + RL/Transformer 性能专项 + 求值缓存/GP滚动/Alpha158向量化等价性 + 白金迭代 config/backtest/基线可见性/任务生命周期/API安全 + 算子扩展/新特征字段/日志增强 + 同花顺 fuyao 取数）
-cd web/frontend && pnpm test        # 前端 40 项单元测试（vitest）
+python -m pytest tests/ -q          # 后端 257 项单元测试（含边界专项 + 官方 GP/LLM/IC/scipy/pandera/Alpha158 契约 + 性能优化等价性 + RL/Transformer 性能专项 + 求值缓存/GP滚动/Alpha158向量化等价性 + 白金迭代 config/backtest/基线可见性/任务生命周期/API安全 + 算子扩展/新特征字段/日志增强 + 同花顺 fuyao 取数 + 参数前端真相源守护）
+cd web/frontend && pnpm test        # 前端 41 项单元测试（vitest）
 ```
 
 ### 4.3 方式一：命令行挖掘（最快上手）
@@ -415,7 +415,7 @@ PYTHONPATH=. python -m single_asset.train --data <数据.csv> \
 | 配置 | `/api/config`、`/api/config/reset` | 读取 / 保存 / 重置全局配置 |
 | 表达式 | `/api/expression/parse`、`/api/expression/evaluate` | 解析、求时序 IC/ICIR/IC 序列 |
 | 数据 | `/api/data/list`、`/api/data/upload`、`/api/data/generate`、`/api/data/preview`、`/api/data/validate` | 数据管理；`upload` 不合格返回 400+报告，`validate` 对已有数据体检（`mode=auto\|single\|cross`） |
-| 同花顺 fuyao | `/api/data/fuyao/status`、`/api/data/fuyao/search`、`/api/data/fuyao/fetch` | 取数状态（只回布尔+掩码，零 key 泄露）/ 标的检索（名称→thscode）/ 历史 K 线拉取（落盘+双口径校验）；Key 读环境变量或本次 sensitive 输入，进程内使用不落盘 |
+| 同花顺 fuyao | `/api/data/fuyao/search`、`/api/data/fuyao/fetch` | 标的检索（POST body，名称→thscode）/ 历史 K 线拉取（落盘+双口径校验）；q 与 Key 均由前端本次传入，Key 只进请求头/请求体、不进 URL、不读环境变量、不落盘 |
 | 训练 | `/api/train/start`、`/api/train/list`、`/api/train/status/{id}`、`/api/train/stop/{id}`、`/api/train/log/{id}` | 异步子进程训练 + 结构化进度日志（含 `log_entries` 级别/时间戳/阶段/耗时）+ `dry_run` 查看命令 + 一键下载完整 `.log` |
 | 因子池 | `/api/pool/list`、`/api/pool/detail` | 因子池列表与明细 |
 | 回测 | `/api/backtest/run` | 单标的择时回测；返回中附 `logs`（各阶段耗时）与 `trace`（信号/仓位/成本/指标中间量快照） |
@@ -457,7 +457,7 @@ PYTHONPATH=. python -m single_asset.train --data <数据.csv> \
 
 ### 10.1 算子 / 特征扩展与日志可观测性
 
-本轮在系统各扩展点上做了两组增强，全部守三条铁律（测试 + 前端覆盖 + 文档同步）。
+本轮在系统各扩展点上做了两组增强，全部守项目铁律（测试 + 前端覆盖 + 文档同步 + 参数前端真相源）。
 
 **（一）算子：36 个全部默认启用**
 
@@ -488,17 +488,17 @@ PYTHONPATH=. python -m single_asset.train --data <数据.csv> \
 除几何布朗运动合成数据外，「数据管理」页可直接拉取**同花顺金融数据服务（fuyao / hithink-finance）**的真实 A 股历史 K 线，走与上传完全相同的导入校验链路。适配层在 `web/api/fuyao.py`，四个设计要点：
 
 - **零新增依赖**：用 Python 标准库 `urllib` 访问 REST，不引入 `requests`。所有 HTTP 收敛到单一 `_http_get`，测试注入 mock 永不真连外网。
-- **Key 安全**：API Key 只从环境变量 `HITHINK_FINANCE_API_KEY`（兼容旧 `FUYAO_TOKEN` / `API_KEY`）读取，或由前端 `sensitive` 输入框**本次传入**。Key 只放请求头、不拼 URL、不写日志、不落盘、不回显；`/api/data/fuyao/status` 只返回 `configured` 布尔与首尾掩码。
-- **字段映射**：`date_ms`（按 Asia/Shanghai 转 `yyyy-MM-dd`）、`open/high/low/close/close_price`、`volume`、`turnover→amount`（真实成交额，喂给新增的 `$amount` 特征）、`vwap = turnover/volume`（真实成交额加权均价，缺失退化为典型价）；停牌空值行自动丢弃。
+- **参数前端真相源（第四铁律）**：q、标的、日期、周期、复权、Key 等**全部由前端本次传入**；后端**零环境变量读取**（适配层不含 `os.environ` / 任何 Key 变量名，由 `test_no_env_var_reference_in_source` 源码级守护），也不提供隐藏默认值兜底——缺 Key 直接 422/400。
+- **Key 安全**：API Key 由前端 `sensitive` 输入框**本次传入**，只进请求头 / POST 请求体、不进 URL、不写日志、不落盘、不回显、不回退环境变量。配置状态与掩码由**前端本地判断**（不向后端查询「是否已配置」，已删除原 `/status` 端点）。
+- **字段映射**：`date_ms`（按 Asia/Shanghai 转 `yyyy-MM-dd`）、`open/high/low/close_price`、`volume`、`turnover→amount`（真实成交额，喂给新增的 `$amount` 特征）、`vwap = turnover/volume`（真实成交额加权均价，缺失退化为典型价）；停牌空值行自动丢弃。
 - **双口径校验**：拉取结果经 `_validate_uploaded` 体检后才落 `data_uploads/`，不合格当场报错，`filename` 路径穿越被净化。
 
 | API | 说明 |
 |---|---|
-| `GET /api/data/fuyao/status` | 是否配置 Key（布尔 + 掩码 + 环境变量名），零 Key 泄露 |
-| `GET /api/data/fuyao/search?q=&limit=` | 标的检索：名称 / ticker / thscode → 规范化候选（供前端下拉选 `thscode`） |
-| `POST /api/data/fuyao/fetch` | 拉历史 K 线 → 标准 OHLCV（含 `amount`/`vwap`）→ 双口径校验 → 落盘；支持 `csv`/`parquet`、`forward`/`backward`/`none` 复权、`1d`/`1w`/`1mo` 周期 |
+| `POST /api/data/fuyao/search` | 标的检索：POST body 传 `q`/`api_key`/`limit`，名称 / ticker / thscode → 规范化候选（供前端下拉选 `thscode`）；Key 不进 URL |
+| `POST /api/data/fuyao/fetch` | 拉历史 K 线 → 标准 OHLCV（含 `amount`/`vwap`）→ 双口径校验 → 落盘；`api_key` 前端必填；支持 `csv`/`parquet`、`forward`/`backward`/`none` 复权、`1d`/`1w`/`1mo` 周期 |
 
-**用法**：到 <https://fuyao.aicubes.cn/admin/> 签发 API Key → 设置环境变量 `HITHINK_FINANCE_API_KEY`（或在页面 sensitive 框本次填入）→ 数据管理页「同花顺 fuyao 获取 OHLCV」卡片里检索标的、选周期与复权、点「拉取并保存」。单只历史 K 线窗口最长 10 年；批量/全市场场景仍建议用 fuyao 官方 `marketdb` 本地库，本接入面向单标的挖掘取数。
+**用法**：到 <https://fuyao.aicubes.cn/admin/> 签发 API Key → 数据管理页「同花顺 fuyao 获取 OHLCV」卡片里填入 API Key（仅本次使用）、检索标的、选周期与复权、点「拉取并保存」。无需在服务端配置任何环境变量。单只历史 K 线窗口最长 10 年；批量/全市场场景仍建议用 fuyao 官方 `marketdb` 本地库，本接入面向单标的挖掘取数。
 
 ---
 
@@ -603,10 +603,11 @@ PYTHONPATH=. python -m single_asset.train --data <数据.csv> \
 3. **删项即清理**：删除功能或文件时，必须移除本 README 中对应的描述与链接，避免死链和误导。
 4. **提交前自检**：提交前检查本文档中的路径、命令、链接是否与实际代码一致。
 
-此约定同时固化在项目指令文件 `AGENTS.md` 中，供后续任何协作者 / 自动化流程遵循。`AGENTS.md` 另确立两条长期铁律：
+此约定同时固化在项目指令文件 `AGENTS.md` 中，供后续任何协作者 / 自动化流程遵循。`AGENTS.md` 另确立三条长期铁律：
 
 5. **后端能力前端全覆盖**：后端新增/变更的变量、参数、常量、输入、输出、API 端点、功能按钮，必须在同一次提交中于前端有真实生效的入口。前端控件由 `catalog.py` 动态渲染，禁止硬编码导致新参数失联；该覆盖关系由 `tests/test_coverage_contract.py` 自动化守护。
 6. **前后端必须有单元测试**：非法数据、错误参数、链路断裂须在入口被自动化测试提前发现。后端 `tests/`（pytest）覆盖数据校验全部边界与命令透传；前端 `src/**/*.test.ts(x)`（vitest）覆盖校验报告解析与展示。提交前须 `python -m pytest tests/ -q` 与 `pnpm --dir web/frontend test -- --run` 全绿。
+7. **参数与常量的唯一真相源在前端**：所有用户参数、密钥、配置项与常量由前端维护并随请求传入；后端不得从环境变量读取用户参数、不得提供隐藏默认值兜底，密钥只进请求头/请求体、不进 URL/日志/落盘/回显。由 `tests/test_fuyao.py::test_no_env_var_reference_in_source` 等源码级守护。
 
 > 曾有真实案例：后端 `catalog` 返回 `policy_options` 字段但前端 `Catalog` 类型未声明，被覆盖契约测试捕获后修复——这正是铁律 5 的价值。
 
@@ -618,8 +619,8 @@ PYTHONPATH=. python -m single_asset.train --data <数据.csv> \
 
 | 层面 | 框架 | 运行命令 | 覆盖范围 |
 |---|---|---|---|
-| 后端 | pytest + FastAPI TestClient | `python -m pytest tests/ -q` | 256 项：数据校验全部边界（缺列/非数值/负价格/行数不足/恒定价/标的不足/面板稀疏/日期异常）+ 边界专项 23 项（inf/NaN/空数据/单行/大小写列名/零成交量/MIN_ROWS 与 RECOMMENDED_ROWS 精确阈值/横截面日期阈值/数据容器构造期抛错/404/日期越界回退/缺省参数）、官方 gplearn GP 引擎专项（表达式树翻译/非法输入拒绝/预计算特征/single+cross 端到端）、官方 openai SDK 专项（SDK 调用路径/base_url 归一化/响应解析/空响应拒绝）、性能优化等价性 4 项（坐标下降全局最优 + 向量化秩次与 scipy 逐元素一致）、RL 性能专项 12 项（线程数决策/幂等 + 动作掩码缓存正确性 + save_freq 保存频率）、Transformer 专项 11 项（padding 裁剪逐元素等价 + masked 池化忽略 padding + 两模式输出差异 + 工厂装配 pool_mode + 全 padding/满长边界）、求值缓存专项 7 项（开关数值一致 + 命中不重算 + clone 隔离 + 淘汰重算 + 单标的/横截面）、GP 滚动向量化 11 项（sliding_window_view 与逐行循环逐元素一致含 NaN）、Alpha158 向量化 6 项（5 个滚动算子等价 + 边界 + 158 因子完整）、白金迭代 config/backtest 7 项（config GET/POST/reset 三端点 + 未知键过滤 + monkeypatch 隔离写盘 + backtest 自定义表达式/成本参数/负净值不复现复数）、基线可见性 4 项（强基线 alpha158_lgbm_*.json 入池列表 + oos_ic 映射 + top_features 降级展示 + 去重）、任务生命周期 7 项（stop 竞态：SIGTERM 后保持 stopped 不被 rc 覆盖 + 进程已退出容错 + 正常完成仍 done；重启恢复：running/queued→interrupted + 终态保留 + 损坏文件跳过）、API 安全 5 项（generate 相对/绝对路径遍历净化 + n_days 上限 422 + 超限上传 413 且不落盘）、列名别名归一化、上传 400 拦截且不落盘、校验端点三模式、命令构建与参数真实消费、脚本 flag 接受度、算子扩展 24 项（6 启用+8 新增算子数值等价/近零边界 + 解析链路 + expression/config/catalog 三处一致）、新特征字段 11 项（4 字段 OHLCV 派生 + 真实列优先 + 别名归一化 + 单标的/横截面 10 通道 + 表达式求值 + catalog 一致）、日志增强 14 项（结构化日志 format/parse 互逆 + RAW 兜底 + StageTracer + 回测 logs/trace 端点 + 日志下载路径安全）、同花顺 fuyao 取数 21 项（信封 code!=0 业务错误/无 key 不发请求/key 只在 header 不进 URL/字段映射 date_ms→date+turnover→amount+真实vwap/停牌空值行丢弃/vwap 退化典型价/日期 UTC+8/无效周期复权/日期先后/API Key 解析优先级与兼容链/掩码不泄露完整 key/status 端点零泄露/fetch 落盘+校验+parquet+路径穿越净化+上游错误 400）、4 算法范围与双口径契约 |
-| 前端 | vitest + jsdom + testing-library | `cd web/frontend && pnpm test` | 40 项：API 校验报告结构化错误解析（含上传被拒 report 透传、detail 为纯字符串、非 JSON body、report=null、业务失败 ok:false）、validateData 路径编码、校验报告卡片对非法/合格数据的展示与展开、ModeBlock 单口径边界（无问题/stats 缺失/未知 recommend/超多统计项截断为 8）、日志增强 7 项（5 级别着色映射 + LogViewer 结构化/原始回退/空日志 + BacktestTrace 阶段耗时与中间量展示）、fuyao 11 项（status 配置提示/未配置提醒/sensitive 用 password/catalog 参数渲染/标的检索回写 thscode/拉取成功回调/业务与网络失败展示 + api 封装 3 项） |
+| 后端 | pytest + FastAPI TestClient | `python -m pytest tests/ -q` | 257 项：数据校验全部边界（缺列/非数值/负价格/行数不足/恒定价/标的不足/面板稀疏/日期异常）+ 边界专项 23 项（inf/NaN/空数据/单行/大小写列名/零成交量/MIN_ROWS 与 RECOMMENDED_ROWS 精确阈值/横截面日期阈值/数据容器构造期抛错/404/日期越界回退/缺省参数）、官方 gplearn GP 引擎专项（表达式树翻译/非法输入拒绝/预计算特征/single+cross 端到端）、官方 openai SDK 专项（SDK 调用路径/base_url 归一化/响应解析/空响应拒绝）、性能优化等价性 4 项（坐标下降全局最优 + 向量化秩次与 scipy 逐元素一致）、RL 性能专项 12 项（线程数决策/幂等 + 动作掩码缓存正确性 + save_freq 保存频率）、Transformer 专项 11 项（padding 裁剪逐元素等价 + masked 池化忽略 padding + 两模式输出差异 + 工厂装配 pool_mode + 全 padding/满长边界）、求值缓存专项 7 项（开关数值一致 + 命中不重算 + clone 隔离 + 淘汰重算 + 单标的/横截面）、GP 滚动向量化 11 项（sliding_window_view 与逐行循环逐元素一致含 NaN）、Alpha158 向量化 6 项（5 个滚动算子等价 + 边界 + 158 因子完整）、白金迭代 config/backtest 7 项（config GET/POST/reset 三端点 + 未知键过滤 + monkeypatch 隔离写盘 + backtest 自定义表达式/成本参数/负净值不复现复数）、基线可见性 4 项（强基线 alpha158_lgbm_*.json 入池列表 + oos_ic 映射 + top_features 降级展示 + 去重）、任务生命周期 7 项（stop 竞态：SIGTERM 后保持 stopped 不被 rc 覆盖 + 进程已退出容错 + 正常完成仍 done；重启恢复：running/queued→interrupted + 终态保留 + 损坏文件跳过）、API 安全 5 项（generate 相对/绝对路径遍历净化 + n_days 上限 422 + 超限上传 413 且不落盘）、列名别名归一化、上传 400 拦截且不落盘、校验端点三模式、命令构建与参数真实消费、脚本 flag 接受度、算子扩展 24 项（6 启用+8 新增算子数值等价/近零边界 + 解析链路 + expression/config/catalog 三处一致）、新特征字段 11 项（4 字段 OHLCV 派生 + 真实列优先 + 别名归一化 + 单标的/横截面 10 通道 + 表达式求值 + catalog 一致）、日志增强 14 项（结构化日志 format/parse 互逆 + RAW 兜底 + StageTracer + 回测 logs/trace 端点 + 日志下载路径安全）、同花顺 fuyao 取数 22 项（信封 code!=0 业务错误/无 key 不发请求/key 只在 header 不进 URL/字段映射 date_ms→date+turnover→amount+真实vwap/停牌空值行丢弃/vwap 退化典型价/日期 UTC+8/无效周期复权/日期先后/key 仅前端传入且 env 无效/env 引用源码级守护/掩码不泄露完整 key/search 缺 key 422+POST body/search+fetch 缺 key 422/fetch 落盘+校验+parquet+路径穿越净化+上游错误 400）、4 算法范围与双口径契约 |
+| 前端 | vitest + jsdom + testing-library | `cd web/frontend && pnpm test` | 41 项：API 校验报告结构化错误解析（含上传被拒 report 透传、detail 为纯字符串、非 JSON body、report=null、业务失败 ok:false）、validateData 路径编码、校验报告卡片对非法/合格数据的展示与展开、ModeBlock 单口径边界（无问题/stats 缺失/未知 recommend/超多统计项截断为 8）、日志增强 7 项（5 级别着色映射 + LogViewer 结构化/原始回退/空日志 + BacktestTrace 阶段耗时与中间量展示）、fuyao 12 项（key 前端本地维护含掩码/未配置提示/短 key 掩码/sensitive 用 password/catalog 参数渲染/标的检索回写 thscode/缺 key 本地拦截/拉取成功回调/业务与网络失败展示 + api 封装 2 项：search POST body key 不进 URL/fetch 提交含 key） |
 
 **关键守护点**：
 

@@ -146,28 +146,21 @@ describe('api.validateData 路径构造', () => {
 describe('api fuyao 同花顺取数封装', () => {
   beforeEach(() => vi.unstubAllGlobals())
 
-  it('fuyaoStatus 走 status 端点', async () => {
-    const fetchSpy = vi.fn().mockResolvedValue(resp({ ok: true, configured: true, key_masked: 'ghp***' }))
-    vi.stubGlobal('fetch', fetchSpy)
-    const d = await api.fuyaoStatus()
-    expect(fetchSpy.mock.calls[0][0]).toBe('/api/data/fuyao/status')
-    expect(d.configured).toBe(true)
-  })
-
-  it('fuyaoSearch 正确编码查询词与 api_key', async () => {
+  it('fuyaoSearch 走 POST body，key 不进 URL', async () => {
     const fetchSpy = vi.fn().mockResolvedValue(resp({ ok: true, items: [] }))
     vi.stubGlobal('fetch', fetchSpy)
-    await api.fuyaoSearch('贵州 茅台', 10, 'k+ey')
-    const url = fetchSpy.mock.calls[0][0] as string
-    expect(url).toContain('/api/data/fuyao/search?q=')
-    expect(url).toContain(encodeURIComponent('贵州 茅台'))
-    expect(url).toContain('api_key=k%2Bey')
+    await api.fuyaoSearch('贵州 茅台', 'k+ey', 5)
+    const [url, init] = fetchSpy.mock.calls[0]
+    expect(url).toBe('/api/data/fuyao/search')
+    expect(init.method).toBe('POST')
+    expect(url).not.toContain('k+ey')
+    expect(JSON.parse(init.body)).toEqual({ q: '贵州 茅台', api_key: 'k+ey', limit: 5 })
   })
 
-  it('fuyaoFetch POST 提交完整参数', async () => {
+  it('fuyaoFetch POST 提交完整参数（含前端传入的 api_key）', async () => {
     const fetchSpy = vi.fn().mockResolvedValue(resp({ ok: true, rows: 2 }))
     vi.stubGlobal('fetch', fetchSpy)
-    const payload = { thscode: '600519.SH', start: '2020-01-01', end: '2020-12-31', adjust: 'forward' }
+    const payload = { thscode: '600519.SH', start: '2020-01-01', end: '2020-12-31', adjust: 'forward', api_key: 'front-key' }
     const d = await api.fuyaoFetch(payload)
     const [url, init] = fetchSpy.mock.calls[0]
     expect(url).toBe('/api/data/fuyao/fetch')

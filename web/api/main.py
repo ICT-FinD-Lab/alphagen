@@ -96,16 +96,23 @@ class GenerateDataRequest(BaseModel):
     volume_sigma: float = 0.5
 
 
+class FuyaoSearchRequest(BaseModel):
+    """同花顺 fuyao 标的检索请求。q 与 api_key 均由前端本次传入，key 不进 URL。"""
+    q: str = Field(default="", min_length=0)
+    limit: int = Field(default=10, ge=1, le=50)
+    api_key: str = Field(..., min_length=1)  # 敏感：前端必传
+
+
 class FuyaoFetchRequest(BaseModel):
-    """同花顺 fuyao 历史 K 线拉取请求。api_key 仅本次请求使用，绝不落盘/回显。"""
-    thscode: str = "600519.SH"
-    start: str = "2018-01-01"
+    """同花顺 fuyao 历史 K 线拉取请求。所有参数由前端传入，api_key 必填且仅本次使用。"""
+    thscode: str = Field(default="600519.SH", min_length=1)
+    start: str = Field(default="2018-01-01", min_length=1)
     end: str = ""
     adjust: str = "forward"   # none / forward / backward
     interval: str = "1d"      # 1d / 1w / 1mo
     filename: str = "fuyao_data.csv"
     fmt: str = "csv"          # csv / parquet
-    api_key: str = ""         # 敏感：显式 key（否则读环境变量）
+    api_key: str = Field(..., min_length=1)  # 敏感：前端必传，绝不读环境变量/落盘/回显
 
     @field_validator("filename")
     @classmethod
@@ -490,28 +497,19 @@ def data_generate(req: GenerateDataRequest):
             "columns": list(df.columns), "report": report}
 
 
-@app.get("/api/data/fuyao/status")
-def data_fuyao_status():
-    """查看 fuyao API Key 配置状态（只回布尔与掩码，绝不回传 key 本身）。"""
-    key = fuyao_client.resolve_api_key()
-    return {
-        "ok": True,
-        "configured": key is not None,
-        "key_masked": fuyao_client.mask_key(key),
-        "source": "env" if key else "none",
-        "base_url": fuyao_client.BASE_URL,
-        "env_var": fuyao_client._KEY_ENV_VARS[0],
-    }
+@app.post("/api/data/fuyao/search")
+def data_fuyao_search(req: FuyaoSearchRequest):
+    """标的检索：按名称 / 代码解析 thscode，供前端下拉选择。
 
-
-@app.get("/api/data/fuyao/search")
-def data_fuyao_search(q: str = "", limit: int = 10, api_key: str = ""):
-    """标的检索：按名称 / 代码解析 thscode，供前端下拉选择。"""
-    if not q or not q.strip():
+    q 与 API Key 均由前端本次 POST 传入，key 不进 URL；后端不读任何环境变量。
+    """
+    if not req.q or not req.q.strip():
         return {"ok": True, "items": []}
-    key = fuyao_client.resolve_api_key(api_key)
+    key = fuyao_client.normalize_api_key(req.api_key)
+    if key is None:
+        raise HTTPException(400, "未配置 API Key：请在页面填入后重试（本次使用，不会保存）")
     try:
-        items = fuyao_client.search_tickers(q, key, limit=limit)
+        items = fuyao_client.search_tickers(req.q, key, limit=req.limit)
         return {"ok": True, "items": items}
     except fuyao_client.FuyaoError as ex:
         raise HTTPException(400, str(ex))
@@ -523,7 +521,9 @@ def data_fuyao_search(q: str = "", limit: int = 10, api_key: str = ""):
 def data_fuyao_fetch(req: FuyaoFetchRequest):
     """拉取同花顺 fuyao 历史 K 线 -> 标准 OHLCV -> 校验 -> 落 DATA_DIR。"""
     import pandas as pd
-    key = fuyao_client.resolve_api_key(req.api_key)
+    key = fuyao_client.normalize_api_key(req.api_key)
+    if key is None:
+        raise HTTPException(400, "未配置 API Key：请在页面填入后重试（本次使用，不会保存）")
     try:
         rows = fuyao_client.fetch_ohlcv(
             req.thscode, req.start, req.end, key,

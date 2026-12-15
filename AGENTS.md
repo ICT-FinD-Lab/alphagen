@@ -30,6 +30,17 @@
 2. **前端测试**（`web/frontend/src/**/*.test.ts(x)`，vitest）：API 错误解析（校验报告结构化透传）、校验报告展示、catalog 动态参数渲染等关键逻辑必须有断言。
 3. **提交前自检**：`python3.11 -m pytest tests/ -q` 与 `pnpm --dir web/frontend test -- --run` 必须全绿，再提交。
 
+## 第四铁律：参数与常量的唯一真相源在前端
+
+所有**用户参数、密钥、配置项与常量**必须由前端维护并通过请求体/表单传入，后端是纯粹的执行者：
+
+1. **参数读取前端传**：后端不得从环境变量（`os.environ` / `getenv`）读取用户提供的值作为默认来源，也不得在请求模型里为这类值提供隐藏默认值兜底。缺失即返回 422/400，由前端补全。
+2. **密钥前端传入**：API Key 等敏感值只从前端本次请求传入，只进请求头/请求体，不进 URL、不写日志、不落盘、不回显、不回退环境变量。前端本地判断配置状态与掩码，不向后端查询「是否已配置」。
+3. **常量前端维护**：方法参数、默认值、范围、枚举、展示文案等常量统一在 `web/api/catalog.py` 定义并由前端动态渲染，后端不在业务代码里另立一份与之重复的默认值。
+4. **守护测试**：`tests/test_fuyao.py::test_no_env_var_reference_in_source` 等测试守护「适配层零环境变量引用」，新增取数/配置项时须同步扩展守护断言。
+
+> 说明：训练子进程由 `config_store.apply_to_env()` 注入的 `AG_*` 变量属于「前端配置向子进程传递的实现机制」，其真相源仍是前端 `runtime_config.json` / catalog，不算后端自行从环境读取用户参数。
+
 ## 其他约定
 
 - 项目 fork 来源：`https://github.com/huyonghao/alphagen`（原始项目 `https://github.com/ICT-FinD-Lab/alphagen`）。

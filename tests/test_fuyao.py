@@ -5,13 +5,14 @@
   1. 响应信封解析：code!=0 业务错误、非 JSON、network 异常。
   2. HTTP 出口收敛：所有请求走可注入的 http_get，测试永不真连外网。
   3. 字段映射：date_ms->date(UTC+8)、turnover->amount、真实 vwap、空值行丢弃。
-  4. API Key：仅从环境变量/显式参数读取；掩码不泄露完整 key；绝不进 URL。
-  5. 端点行为：status 只回布尔与掩码、search 空查询、fetch 落盘+校验+路径穿越净化。
+  4. API Key：唯一读取源为前端传入，绝不读环境变量；掩码不泄露完整 key；绝不进 URL。
+  5. 端点行为：search 空查询/缺 key 400、fetch 缺 key 400/落盘+校验+路径穿越净化。
   6. 边界：日期先后、无效周期/复权、空数据、区间上限。
 """
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from fastapi.testclient import TestClient
 
 from web.api import fuyao as F
@@ -156,19 +157,23 @@ def test_end_before_start_rejected():
 
 
 # --------------------------------------------------------------------------
-# API Key 解析 / 掩码
+# API Key 解析 / 掩码（唯一读取源 = 前端传入，永远不读环境变量）
 # --------------------------------------------------------------------------
-def test_resolve_key_explicit_priority(monkeypatch):
-    monkeypatch.setenv("HITHINK_FINANCE_API_KEY", "env-key")
-    assert F.resolve_api_key("explicit-key") == "explicit-key"
-    assert F.resolve_api_key() == "env-key"
+def test_normalize_key_only_from_explicit(monkeypatch):
+    """即便环境变量存在，也不得被当作 key 来源（常量/变量前端维护铁律）。"""
+    for name in ("HITHINK_FINANCE_API_KEY", "FUYAO_TOKEN", "API_KEY"):
+        monkeypatch.setenv(name, f"env-{name}")
+    assert F.normalize_api_key("  front-key  ") == "front-key"
+    assert F.normalize_api_key("") is None
+    assert F.normalize_api_key("   ") is None
+    assert F.normalize_api_key(None) is None
 
 
-def test_resolve_key_fallback_chain(monkeypatch):
-    monkeypatch.delenv("HITHINK_FINANCE_API_KEY", raising=False)
-    monkeypatch.delenv("FUYAO_TOKEN", raising=False)
-    monkeypatch.setenv("API_KEY", "legacy-key")
-    assert F.resolve_api_key() == "legacy-key"
+def test_no_env_var_reference_in_source():
+    """源码级守护：fuyao 适配层不得再出现任何环境变量名或 os.environ。"""
+    src = Path(F.__file__).read_text(encoding="utf-8")
+    for token in ("os.environ", "HITHINK_FINANCE_API_KEY", "FUYAO_TOKEN", "_KEY_ENV_VARS"):
+        assert token not in src, f"fuyao.py 不应再引用 {token}"
 
 
 def test_mask_key_never_full():
@@ -183,27 +188,14 @@ def test_mask_key_never_full():
 # --------------------------------------------------------------------------
 # API 端点（TestClient，mock http_get）
 # --------------------------------------------------------------------------
-def test_status_endpoint_no_key_leak(monkeypatch, tmp_path):
-    monkeypatch.delenv("HITHINK_FINANCE_API_KEY", raising=False)
-    monkeypatch.delenv("FUYAO_TOKEN", raising=False)
-    monkeypatch.delenv("API_KEY", raising=False)
-    r = client.get("/api/data/fuyao/status")
-    assert r.status_code == 200
-    d = r.json()
-    assert d["configured"] is False
-    assert d["key_masked"] == ""
-    # 无 key 时不泄露任何候选 key 值（env_var 名称本身是合法展示字段）
-    for k in ("HITHINK_FINANCE_API_KEY", "FUYAO_TOKEN", "API_KEY"):
-        assert k not in d["key_masked"]
-
-
-def test_status_endpoint_with_env_key(monkeypatch):
-    monkeypatch.setenv("HITHINK_FINANCE_API_KEY", "ghp_SUPERSECRET123456")
-    r = client.get("/api/data/fuyao/status")
-    d = r.json()
-    assert d["configured"] is True
-    assert "ghp_SUPERSECRET123456" not in json.dumps(d)
-    assert "***" in d["key_masked"]
+def test_fetch_requires_api_key(monkeypatch, tmp_path):
+    """fetch 缺 key：422（Pydantic 必填），后端不回退任何默认值或环境变量。"""
+    monkeypatch.setattr(main_mod, "DATA_DIR", tmp_path)
+    monkeypatch.setenv("HITHINK_FINANCE_API_KEY", "env-should-not-be-used")
+    r = client.post("/api/data/fuyao/fetch", json={
+        "thscode": "x", "start": "2020-01-01", "end": "2020-01-31",
+    })
+    assert r.status_code == 422
 
 
 def test_fetch_endpoint_saves_and_validates(tmp_path, monkeypatch):
@@ -258,5 +250,27 @@ def test_fetch_endpoint_upstream_error_400(monkeypatch, tmp_path):
 
 
 def test_search_endpoint_empty_query():
-    r = client.get("/api/data/fuyao/search?q=%20%20")
+    r = client.post("/api/data/fuyao/search", json={"q": "  ", "api_key": "k"})
     assert r.status_code == 200 and r.json()["items"] == []
+
+
+def test_search_requires_api_key():
+    """search 缺 key：422；有 env 也不得被回退使用。"""
+    import os
+    os.environ["HITHINK_FINANCE_API_KEY"] = "env-should-not-be-used"
+    try:
+        r = client.post("/api/data/fuyao/search", json={"q": "茅台"})
+        assert r.status_code == 422
+    finally:
+        os.environ.pop("HITHINK_FINANCE_API_KEY", None)
+
+
+def test_search_endpoint_post_body_key(monkeypatch):
+    """检索参数走 POST body，key 经 header 传给上游、不进 URL。"""
+    calls = []
+    monkeypatch.setattr(F, "_http_get", spy_get_factory(env_ok({"item": []}), calls))
+    r = client.post("/api/data/fuyao/search", json={"q": "茅台", "api_key": "front-key", "limit": 5})
+    assert r.status_code == 200, r.text
+    assert "front-key" not in calls[0]["url"]
+    assert calls[0]["headers"]["X-api-key"] == "front-key"
+    assert "limit=5" in calls[0]["url"]

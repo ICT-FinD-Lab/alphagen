@@ -48,9 +48,11 @@ export const api = {
     req(`/api/data/preview?name=${encodeURIComponent(name)}&rows=${rows}`),
   generateData: (payload: Record<string, any>) =>
     req("/api/data/generate", { method: "POST", body: JSON.stringify(payload) }),
-  fuyaoStatus: () => req("/api/data/fuyao/status"),
-  fuyaoSearch: (q: string, limit = 10, api_key = "") =>
-    req(`/api/data/fuyao/search?q=${encodeURIComponent(q)}&limit=${limit}&api_key=${encodeURIComponent(api_key)}`),
+  // fuyao 所有参数（含 API Key）均由前端本次 POST 传入，后端不读环境变量、key 不进 URL
+  fuyaoSearch: (q: string, api_key: string, limit = 10) =>
+    req("/api/data/fuyao/search", {
+      method: "POST", body: JSON.stringify({ q, api_key, limit }),
+    }),
   fuyaoFetch: (payload: Record<string, any>) =>
     req("/api/data/fuyao/fetch", { method: "POST", body: JSON.stringify(payload) }),
   uploadData: async (file: File) => {
