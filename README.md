@@ -89,11 +89,21 @@ python -m single_asset.train --mode cross --data <面板.csv>
 
 ### Web 看板（推荐新人）
 
+Linux / macOS：
+
 ```bash
 # 后端 http://localhost:8000 + 前端 http://localhost:5173（API 文档 /docs）
 bash web/start.sh
 # 停止：pkill -f 'uvicorn web.api.main' ; pkill -f 'vite'
 ```
+
+Windows（双击 `web\start.bat`，或在项目根目录执行）：
+
+```bat
+web\start.bat
+```
+
+Windows 脚本会新开两个窗口分别跑后端与前端，日志写到 `logs\agen_api.log` 与 `logs\agen_fe.log`（对应 `start.sh` 的 `/tmp`）；关闭这两个窗口（或按脚本提示用 `taskkill`）即停止。访问地址与上面相同。
 
 产物（`*_pool.json`、`alpha158_lgbm_*.json`、`naive_*.json`）默认在 `./out/single_asset/`。
 
