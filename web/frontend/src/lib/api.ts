@@ -48,6 +48,11 @@ export const api = {
     req(`/api/data/preview?name=${encodeURIComponent(name)}&rows=${rows}`),
   generateData: (payload: Record<string, any>) =>
     req("/api/data/generate", { method: "POST", body: JSON.stringify(payload) }),
+  fuyaoStatus: () => req("/api/data/fuyao/status"),
+  fuyaoSearch: (q: string, limit = 10, api_key = "") =>
+    req(`/api/data/fuyao/search?q=${encodeURIComponent(q)}&limit=${limit}&api_key=${encodeURIComponent(api_key)}`),
+  fuyaoFetch: (payload: Record<string, any>) =>
+    req("/api/data/fuyao/fetch", { method: "POST", body: JSON.stringify(payload) }),
   uploadData: async (file: File) => {
     const fd = new FormData()
     fd.append("file", file)
@@ -101,6 +106,7 @@ export type Catalog = {
   methods: MethodDef[]
   backtest_params: ParamDef[]
   data_gen_params: ParamDef[]
+  fuyao_fetch_params: ParamDef[]
   evaluate_params: ParamDef[]
   expression_presets: { name: string; expr: string }[]
   project: Record<string, string>

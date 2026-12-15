@@ -369,6 +369,25 @@ DATA_GEN_PARAMS = [
     {"key": "volume_sigma", "label": "成交量对数标准差", "type": "float", "default": 0.5, "min": 0.05, "max": 2, "step": 0.05},
 ]
 
+# 同花顺 fuyao 历史 K 线拉取参数（数据管理页动态渲染；sensitive 字段前端走 password 输入）
+FUYAO_FETCH_PARAMS = [
+    {"key": "thscode", "label": "标的 thscode", "type": "str", "default": "600519.SH",
+     "desc": "同花顺代码，如 600519.SH；可用下方标的检索获取"},
+    {"key": "api_key", "label": "API Key（可选）", "type": "str", "default": "",
+     "sensitive": True, "desc": "留空则读服务端环境变量 HITHINK_FINANCE_API_KEY；仅本次请求使用，不保存"},
+    {"key": "start", "label": "起始日期", "type": "str", "default": "2018-01-01"},
+    {"key": "end", "label": "结束日期", "type": "str", "default": "",
+     "desc": "留空=今天；单只历史 K 线窗口最长 10 年"},
+    {"key": "adjust", "label": "复权方式", "type": "select", "default": "forward",
+     "options": ["forward", "backward", "none"],
+     "option_labels": {"forward": "前复权", "backward": "后复权", "none": "不复权"}},
+    {"key": "interval", "label": "K 线周期", "type": "select", "default": "1d",
+     "options": ["1d", "1w", "1mo"],
+     "option_labels": {"1d": "日线", "1w": "周线", "1mo": "月线"}},
+    {"key": "filename", "label": "保存文件名", "type": "str", "default": "fuyao_data.csv"},
+    {"key": "fmt", "label": "格式", "type": "select", "default": "csv", "options": ["csv", "parquet"]},
+]
+
 # ---------------------------------------------------------------------------
 # 4. 表达式示例（可一键载入工作台）
 # ---------------------------------------------------------------------------
@@ -394,6 +413,7 @@ CATALOG = {
     "methods": METHODS,
     "backtest_params": BACKTEST_PARAMS,
     "data_gen_params": DATA_GEN_PARAMS,
+    "fuyao_fetch_params": FUYAO_FETCH_PARAMS,
     "evaluate_params": EVAL_PARAMS,
     "expression_presets": EXPRESSION_PRESETS,
     "project": {

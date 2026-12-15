@@ -28,6 +28,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from web.api.catalog import CATALOG  # noqa: E402
 from web.api import config_store  # noqa: E402
+from web.api import fuyao as fuyao_client  # noqa: E402
 from web.api.runlog import StageTracer, make_trace  # noqa: E402
 from alphagen.utils.mining_log import parse_log_line  # noqa: E402
 
@@ -93,6 +94,31 @@ class GenerateDataRequest(BaseModel):
     hl_noise: float = 0.006
     volume_mu: float = 14.0
     volume_sigma: float = 0.5
+
+
+class FuyaoFetchRequest(BaseModel):
+    """同花顺 fuyao 历史 K 线拉取请求。api_key 仅本次请求使用，绝不落盘/回显。"""
+    thscode: str = "600519.SH"
+    start: str = "2018-01-01"
+    end: str = ""
+    adjust: str = "forward"   # none / forward / backward
+    interval: str = "1d"      # 1d / 1w / 1mo
+    filename: str = "fuyao_data.csv"
+    fmt: str = "csv"          # csv / parquet
+    api_key: str = ""         # 敏感：显式 key（否则读环境变量）
+
+    @field_validator("filename")
+    @classmethod
+    def _safe_filename(cls, v: str) -> str:
+        name = Path(v or "").name
+        if not name or name in (".", ".."):
+            return "fuyao_data.csv"
+        return name
+
+    @field_validator("end")
+    @classmethod
+    def _default_end(cls, v: str) -> str:
+        return (v or "").strip() or datetime.now().strftime("%Y-%m-%d")
 
 
 class TrainRequest(BaseModel):
@@ -462,6 +488,73 @@ def data_generate(req: GenerateDataRequest):
     report = _validate_uploaded(df)
     return {"ok": True, "name": name, "rows": n,
             "columns": list(df.columns), "report": report}
+
+
+@app.get("/api/data/fuyao/status")
+def data_fuyao_status():
+    """查看 fuyao API Key 配置状态（只回布尔与掩码，绝不回传 key 本身）。"""
+    key = fuyao_client.resolve_api_key()
+    return {
+        "ok": True,
+        "configured": key is not None,
+        "key_masked": fuyao_client.mask_key(key),
+        "source": "env" if key else "none",
+        "base_url": fuyao_client.BASE_URL,
+        "env_var": fuyao_client._KEY_ENV_VARS[0],
+    }
+
+
+@app.get("/api/data/fuyao/search")
+def data_fuyao_search(q: str = "", limit: int = 10, api_key: str = ""):
+    """标的检索：按名称 / 代码解析 thscode，供前端下拉选择。"""
+    if not q or not q.strip():
+        return {"ok": True, "items": []}
+    key = fuyao_client.resolve_api_key(api_key)
+    try:
+        items = fuyao_client.search_tickers(q, key, limit=limit)
+        return {"ok": True, "items": items}
+    except fuyao_client.FuyaoError as ex:
+        raise HTTPException(400, str(ex))
+    except Exception as ex:  # noqa: BLE001
+        raise HTTPException(400, f"标的检索失败: {type(ex).__name__}: {ex}")
+
+
+@app.post("/api/data/fuyao/fetch")
+def data_fuyao_fetch(req: FuyaoFetchRequest):
+    """拉取同花顺 fuyao 历史 K 线 -> 标准 OHLCV -> 校验 -> 落 DATA_DIR。"""
+    import pandas as pd
+    key = fuyao_client.resolve_api_key(req.api_key)
+    try:
+        rows = fuyao_client.fetch_ohlcv(
+            req.thscode, req.start, req.end, key,
+            adjust=req.adjust, interval=req.interval,
+        )
+    except fuyao_client.FuyaoError as ex:
+        raise HTTPException(400, str(ex))
+    except Exception as ex:  # noqa: BLE001
+        raise HTTPException(400, f"K 线拉取失败: {type(ex).__name__}: {ex}")
+
+    df = pd.DataFrame(rows)
+    # 日期列统一字符串，避免 parquet 读取后类型漂移
+    df["date"] = df["date"].astype(str)
+    report = _validate_uploaded(df)
+    name = req.filename
+    if req.fmt == "parquet":
+        if not name.endswith(".parquet"):
+            name = name.rsplit(".", 1)[0] + ".parquet"
+        dest = DATA_DIR / name
+        df.to_parquet(dest, index=False)
+    else:
+        if not name.endswith(".csv"):
+            name = name.rsplit(".", 1)[0] + ".csv"
+        dest = DATA_DIR / name
+        df.to_csv(dest, index=False)
+    return {
+        "ok": True, "name": name,
+        "thscode": req.thscode, "adjust": req.adjust, "interval": req.interval,
+        "start": req.start, "end": req.end,
+        "rows": len(df), "columns": list(df.columns), "report": report,
+    }
 
 
 @app.get("/api/data/preview")

@@ -2,6 +2,7 @@ import * as React from "react"
 import {
   Database, FileSpreadsheet, Eye, Sparkles, RefreshCw, ShieldCheck,
   ShieldAlert, AlertTriangle, Check, X, Loader2, ChevronDown, ChevronUp,
+  Search, Download, KeyRound,
 } from "lucide-react"
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -41,6 +42,12 @@ export default function Data() {
   const [report, setReport] = React.useState<{ name: string; data: ValidateReport } | null>(null)
   const [uploadErr, setUploadErr] = React.useState<string>("")
   const fileRef = React.useRef<HTMLInputElement>(null)
+  const [fuyao, setFuyao] = React.useState<Record<string, any>>({})
+  React.useEffect(() => {
+    const p: Record<string, any> = {}
+    ;(catalog?.fuyao_fetch_params || []).forEach((x: ParamDef) => { p[x.key] = x.default })
+    setFuyao(p)
+  }, [catalog])
 
   const load = React.useCallback(() => api.dataList().then((d) => setItems(d.items || [])).catch(() => {}), [])
   React.useEffect(() => {
@@ -175,6 +182,13 @@ export default function Data() {
             </Button>
           </CardContent>
         </Card>
+
+        <FuyaoCard
+          params={catalog?.fuyao_fetch_params || []}
+          values={fuyao}
+          onChange={setFuyao}
+          onFetched={(d) => { setReport({ name: d.name, data: d.report }); load() }}
+        />
       </div>
 
       <div className="space-y-4 lg:col-span-7">
@@ -214,6 +228,133 @@ export default function Data() {
         </Card>
       </div>
     </div>
+  )
+}
+
+export function FuyaoCard({
+  params, values, onChange, onFetched,
+}: {
+  params: ParamDef[]
+  values: Record<string, any>
+  onChange: (v: Record<string, any>) => void
+  onFetched: (d: any) => void
+}) {
+  const [status, setStatus] = React.useState<{ configured: boolean; key_masked: string; env_var: string } | null>(null)
+  const [query, setQuery] = React.useState("")
+  const [hits, setHits] = React.useState<any[]>([])
+  const [searching, setSearching] = React.useState(false)
+  const [busy, setBusy] = React.useState(false)
+  const [err, setErr] = React.useState("")
+
+  React.useEffect(() => {
+    api.fuyaoStatus().then((d) => setStatus(d)).catch(() => {})
+  }, [])
+
+  async function search() {
+    if (!query.trim()) return
+    setSearching(true); setErr("")
+    try {
+      const d = await api.fuyaoSearch(query.trim(), 10, values.api_key || "")
+      setHits(d.items || [])
+    } catch (e: any) {
+      setErr(e.message || "检索失败"); setHits([])
+    } finally { setSearching(false) }
+  }
+
+  async function fetchKlines() {
+    setBusy(true); setErr("")
+    try {
+      const d = await api.fuyaoFetch(values)
+      if (!d.ok) throw new Error(d.error || "拉取失败")
+      onFetched(d)
+    } catch (e: any) {
+      setErr(e.message || "拉取失败")
+    } finally { setBusy(false) }
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-base flex items-center gap-2">
+          <Download className="h-4 w-4" /> 同花顺 fuyao 获取 OHLCV
+        </CardTitle>
+        <CardDescription className="flex items-center gap-1.5">
+          <KeyRound className="h-3.5 w-3.5" />
+          {status?.configured
+            ? <>API Key 已配置（{status.key_masked || "环境变量"}）· 历史 K 线含真实成交额 amount</>
+            : <>未检测到 API Key：设置环境变量 {status?.env_var || "HITHINK_FINANCE_API_KEY"} 或在下方填入（仅本次使用）</>}
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        {/* 标的检索 */}
+        <div className="space-y-1.5">
+          <Label className="text-xs">标的检索（名称 / 代码 → thscode）</Label>
+          <div className="flex gap-1.5">
+            <Input
+              className="h-8 text-xs"
+              placeholder="如：贵州茅台 / 600519"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && search()}
+            />
+            <Button size="sm" className="h-8" onClick={search} disabled={searching || !query.trim()}>
+              {searching ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Search className="h-3.5 w-3.5" />}
+            </Button>
+          </div>
+          {hits.length > 0 && (
+            <div className="max-h-28 overflow-auto rounded-md border">
+              {hits.map((h, i) => (
+                <button
+                  key={i}
+                  className="flex w-full items-center gap-2 px-2 py-1.5 text-left text-xs hover:bg-muted"
+                  onClick={() => { onChange({ ...values, thscode: h.thscode }); setHits([]) }}
+                >
+                  <span className="font-medium">{h.name}</span>
+                  <span className="font-mono text-muted-foreground">{h.thscode}</span>
+                  <span className="ml-auto text-[10px] text-muted-foreground">{h.asset_type}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* 拉取参数（catalog 动态渲染） */}
+        <div className="grid grid-cols-2 gap-2">
+          {params.map((p) => (
+            <div key={p.key} className={["thscode", "api_key", "filename"].includes(p.key) ? "col-span-2" : ""}>
+              <Label className="text-xs">{p.label}{p.sensitive && " · 本次"}</Label>
+              {p.type === "select" ? (
+                <Select value={String(values[p.key] ?? p.default)} onValueChange={(v) => onChange({ ...values, [p.key]: v })}>
+                  <SelectTrigger className="mt-1 h-8 text-xs"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {(p.options || []).map((o) => (
+                      <SelectItem key={o} value={o} className="text-xs">{p.option_labels?.[o] || o}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              ) : (
+                <Input
+                  type={p.sensitive ? "password" : "text"}
+                  className="mt-1 h-8 text-xs"
+                  placeholder={p.sensitive && status?.configured ? "留空用环境变量" : ""}
+                  value={values[p.key] ?? p.default}
+                  onChange={(e) => onChange({ ...values, [p.key]: e.target.value })}
+                />
+              )}
+            </div>
+          ))}
+        </div>
+
+        <Button className="w-full" size="sm" onClick={fetchKlines} disabled={busy}>
+          {busy ? "拉取中…" : "拉取并保存"}
+        </Button>
+        {err && (
+          <div className="flex items-start gap-2 rounded-md bg-red-50 p-2.5 text-xs text-red-700">
+            <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" /><span>{err}</span>
+          </div>
+        )}
+      </CardContent>
+    </Card>
   )
 }
 
