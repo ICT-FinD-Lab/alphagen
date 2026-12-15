@@ -9,6 +9,7 @@ import { Slider } from "@/components/ui/slider"
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
 import { api, type Catalog } from "@/lib/api"
+import { pnlColorHex } from "@/lib/utils"
 
 export default function Backtest() {
   const [catalog, setCatalog] = React.useState<Catalog | null>(null)
@@ -103,8 +104,8 @@ export default function Backtest() {
           <>
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
               <Metric title="夏普比率" value={m.sharpe} icon={Activity} color="#2563eb" />
-              <Metric title="年化收益" value={m.annual_return !== undefined ? `${(m.annual_return*100).toFixed(1)}%` : "—"} icon={TrendingUp} color={m.annual_return>=0?"#059669":"#dc2626"} />
-              <Metric title="累计收益" value={m.total_return !== undefined ? `${(m.total_return*100).toFixed(1)}%` : "—"} icon={TrendingUp} color={m.total_return>=0?"#059669":"#dc2626"} />
+              <Metric title="年化收益" value={m.annual_return !== undefined ? `${(m.annual_return*100).toFixed(1)}%` : "—"} icon={TrendingUp} color={pnlColorHex(m.annual_return)} />
+              <Metric title="累计收益" value={m.total_return !== undefined ? `${(m.total_return*100).toFixed(1)}%` : "—"} icon={TrendingUp} color={pnlColorHex(m.total_return)} />
               <Metric title="最大回撤" value={m.max_drawdown !== undefined ? `${(m.max_drawdown*100).toFixed(1)}%` : "—"} icon={TrendingDown} color="#dc2626" />
               <Metric title="胜率" value={m.win_rate !== undefined ? `${(m.win_rate*100).toFixed(1)}%` : "—"} icon={Target} color="#7c3aed" />
             </div>

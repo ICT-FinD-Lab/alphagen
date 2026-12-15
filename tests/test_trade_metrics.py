@@ -113,3 +113,64 @@ def test_gp_landing_includes_trade_metrics(tmp_path, monkeypatch):
         "sharpe", "annual_return", "total_return", "max_drawdown", "win_rate"
     }
     assert saved["method"] == "gp"
+
+
+METRIC_KEYS = {"sharpe", "annual_return", "total_return", "max_drawdown", "win_rate"}
+
+
+def test_lgbm_single_landing_includes_trade_metrics(tmp_path):
+    """LGBM single 落盘必须含真实 trade_metrics（回归守护）。"""
+    from single_asset import alpha158_lgbm
+
+    n = 260
+    close = 100 + np.random.default_rng(3).normal(0, 1, n).cumsum()
+    op = close + 0.3
+    import pandas as pd
+    df = pd.DataFrame({
+        "open": op, "high": np.maximum(op, close) + 0.4,
+        "low": np.minimum(op, close) - 0.4, "close": close,
+        "volume": np.linspace(1000, 1200, n),
+    }, index=pd.date_range("2021-01-01", periods=n, freq="D"))
+    data_file = tmp_path / "demo.csv"
+    df.to_csv(data_file)
+    out_dir = tmp_path / "out"
+
+    alpha158_lgbm.main([
+        "--mode", "single", "--data", str(data_file),
+        "--n_estimators", "10", "--save_dir", str(out_dir),
+    ])
+    saved = json.loads((out_dir / "alpha158_lgbm_single.json").read_text())
+    assert "trade_metrics" in saved
+    assert set(saved["trade_metrics"]) == METRIC_KEYS
+
+
+def test_lgbm_cross_landing_includes_trade_metrics(tmp_path):
+    """LGBM cross 落盘也必须含真实 trade_metrics（本轮补齐的盲区）。"""
+    import pandas as pd
+    from single_asset import alpha158_lgbm
+
+    rng = np.random.default_rng(4)
+    T, S = 150, 6
+    dates = pd.bdate_range("2019-01-01", periods=T).strftime("%Y-%m-%d")
+    rows = []
+    for s in range(S):
+        p = 10 + s + np.cumsum(rng.normal(0, 0.08, T))
+        rows.append(pd.DataFrame({
+            "date": dates, "instrument": f"S{s}",
+            "open": p * 0.99, "high": p * 1.02, "low": p * 0.97,
+            "close": p, "volume": (np.arange(T) + 100).astype(float),
+        }))
+    panel = tmp_path / "panel.csv"
+    pd.concat(rows, ignore_index=True).to_csv(panel, index=False)
+    out_dir = tmp_path / "out"
+
+    alpha158_lgbm.main([
+        "--mode", "cross", "--data", str(panel), "--min_stocks", "4",
+        "--n_estimators", "10", "--save_dir", str(out_dir),
+    ])
+    saved = json.loads((out_dir / "alpha158_lgbm_cross.json").read_text())
+    assert saved["mode"] == "cross"
+    assert "trade_metrics" in saved
+    assert set(saved["trade_metrics"]) == METRIC_KEYS
+    for k in METRIC_KEYS:
+        assert np.isfinite(saved["trade_metrics"][k]), (k, saved["trade_metrics"])

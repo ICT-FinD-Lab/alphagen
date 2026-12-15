@@ -5,6 +5,7 @@ import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/com
 import { Badge } from "@/components/ui/badge"
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table"
 import { api } from "@/lib/api"
+import { pnlColorClass, pnlColorHex } from "@/lib/utils"
 
 const METHOD_META: Record<string, { full: string; desc: string; pros: string; cons: string }> = {
   single_asset: { full: "强化学习 RL (PPO)", desc: "MaskablePPO 逐 token 构建表达式，按因子池组合表现给奖励，支持换脑子(LSTM/Transformer)", pros: "目标端到端、发现互补因子", cons: "需大量训练步数" },
@@ -72,7 +73,7 @@ export default function Compare() {
                   <Tooltip contentStyle={{ fontSize: 12, borderRadius: 8 }} formatter={(v: any, n: any) => [`${(v * 100).toFixed(1)}%`, n]} />
                   <Legend wrapperStyle={{ fontSize: 11 }} />
                   <Bar dataKey="total_return" name="总收益率" radius={[4, 4, 0, 0]} isAnimationActive={false}>
-                    {data.map((d, i) => <Cell key={i} fill={(d.total_return ?? 0) >= 0 ? "#dc2626" : "#059669"} />)}
+                    {data.map((d, i) => <Cell key={i} fill={pnlColorHex(d.total_return)} />)}
                   </Bar>
                   <Bar dataKey="max_drawdown" name="最大回撤" radius={[0, 0, 4, 4]} isAnimationActive={false}>
                     {data.map((d, i) => <Cell key={i} fill="#94a3b8" />)}
@@ -110,7 +111,7 @@ export default function Compare() {
                   <TableCell>{d.single_asset ? <Check className="h-4 w-4 text-emerald-500" /> : <X className="h-4 w-4 text-red-500" />}</TableCell>
                   <TableCell>{d.cross_section ? <Check className="h-4 w-4 text-emerald-500" /> : <X className="h-4 w-4 text-red-500" />}</TableCell>
                   <TableCell className="text-right font-mono text-xs">{d.tag === "naive" ? "— (恒定信号)" : d.ic}</TableCell>
-                  <TableCell className={`text-right font-mono text-xs ${(d.total_return ?? 0) >= 0 ? "text-red-600" : "text-emerald-600"}`}>{d.total_return !== undefined ? `${(d.total_return * 100).toFixed(1)}%` : "—"}</TableCell>
+                  <TableCell className={`text-right font-mono text-xs ${pnlColorClass(d.total_return)}`}>{d.total_return !== undefined ? `${(d.total_return * 100).toFixed(1)}%` : "—"}</TableCell>
                   <TableCell className="text-right font-mono text-xs">{d.max_drawdown !== undefined ? `${(d.max_drawdown * 100).toFixed(1)}%` : "—"}</TableCell>
                 </TableRow>
               ))}

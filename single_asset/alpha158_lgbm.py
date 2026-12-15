@@ -366,6 +366,14 @@ def run_cross_lgbm(
     icir = ic_mean / ic_std if ic_std > EPS else 0.0
     tstat = newey_west_tstat(torch.as_tensor(daily_ic, dtype=torch.float64))
 
+    # 与 single 模式、挖掘方法 cross 口径一致：样本外预测当信号、未来收益当 ret，
+    # 走同一套 signal_to_metrics 拍平口径落盘真实收益/回撤（旧产物无此字段）。
+    from single_asset.trade_metrics import signal_to_metrics
+    trade_metrics = signal_to_metrics(
+        oos_df["pred"].to_numpy(dtype=float),
+        oos_df["y"].to_numpy(dtype=float),
+    )
+
     result = {
         "method": "alpha158_lgbm",
         "model": "LightGBM",
@@ -382,6 +390,7 @@ def run_cross_lgbm(
         "oos_ic_std": round(ic_std, 6),
         "oos_icir": round(icir, 6),
         "oos_nw_t": round(float(tstat), 4),
+        "trade_metrics": trade_metrics,
         "top_features": _importance(model, feature_names),
         "lgbm_params": {
             "num_leaves": num_leaves, "learning_rate": learning_rate,

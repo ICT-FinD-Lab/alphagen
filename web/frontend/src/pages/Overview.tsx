@@ -13,6 +13,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
 import { api } from "@/lib/api"
+import { pnlColorClass } from "@/lib/utils"
 
 const STATUS_MAP: Record<string, { label: string; variant: any }> = {
   done: { label: "已完成", variant: "success" },
@@ -35,7 +36,7 @@ function KpiCard({ title, value, delta, trend, icon: Icon, color }: any) {
         <div className="text-2xl font-bold tracking-tight">{value}</div>
         <div className="mt-1 flex items-center gap-1 text-xs">
           {delta !== undefined && (
-            <span className={up ? "text-red-600" : "text-emerald-600"}>
+            <span className={pnlColorClass(delta)}>
               {up ? <ArrowUpRight className="mr-0.5 inline h-3 w-3" /> : <ArrowDownRight className="mr-0.5 inline h-3 w-3" />}
               {Math.abs(delta)}%
             </span>
@@ -111,7 +112,7 @@ export default function Overview() {
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
         <KpiCard title="已保存因子池" value={status?.stats?.saved_pools ?? pools.length} trend="含挖掘池与基线产物" icon={Layers3} color="#7c3aed" />
         <KpiCard title="最佳因子池 IC" value={bestIc ? bestIc.toFixed(4) : "—"} trend="样本外 · 仅挖掘池" icon={TrendingUp} color="#2563eb" />
-        <KpiCard title="最佳池总收益率" value={<span className={typeof bestRet === "number" && bestRet >= 0 ? "text-red-600" : "text-emerald-600"}>{fmtPct(bestRet)}</span>} trend="样本外 · 真实落盘" icon={TrendingUp} color="#dc2626" />
+        <KpiCard title="最佳池总收益率" value={<span className={pnlColorClass(bestRet)}>{fmtPct(bestRet)}</span>} trend="样本外 · 真实落盘" icon={TrendingUp} color="#dc2626" />
         <KpiCard title="最佳池最大回撤" value={fmtPct(bestMdd)} trend="样本外 · 越小越好" icon={ArrowDownRight} color="#64748b" />
         <KpiCard title="训练任务" value={tasks.length} trend={`${running} 个运行中`} icon={FlaskConical} color="#0891b2" />
         <KpiCard title="数据集" value={dataCount} trend="本地 OHLCV" icon={Database} color="#ea580c" />

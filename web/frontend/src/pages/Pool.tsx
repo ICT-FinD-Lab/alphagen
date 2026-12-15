@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table"
 import { api } from "@/lib/api"
+import { pnlColorClass } from "@/lib/utils"
 
 export default function Pool() {
   const [pools, setPools] = React.useState<any[]>([])
@@ -49,7 +50,7 @@ export default function Pool() {
         <Card>
           <CardHeader className="flex flex-row items-center justify-between pb-2"><CardTitle className="text-sm text-muted-foreground">样本外总收益率</CardTitle><TrendingUp className="h-4 w-4 text-red-500" /></CardHeader>
           <CardContent>
-            <div className={`text-2xl font-bold ${(detail?.trade_metrics?.total_return ?? 0) >= 0 ? "text-red-600" : "text-emerald-600"}`}>
+            <div className={`text-2xl font-bold ${pnlColorClass(detail?.trade_metrics?.total_return)}`}>
               {detail?.trade_metrics?.total_return !== undefined && detail?.trade_metrics?.total_return !== null ? `${(detail.trade_metrics.total_return * 100).toFixed(1)}%` : "—"}
             </div>
             <p className="mt-1 text-[10px] text-muted-foreground">与回测页同口径的真实落盘值</p>
@@ -85,7 +86,7 @@ export default function Pool() {
                     <p className="text-[10px] text-muted-foreground">{p.size} 条 · {p.metric_label ?? "IC"} {p.best_ic}</p>
                     {(p.total_return !== undefined || p.max_drawdown !== undefined) && (
                       <p className="text-[10px] text-muted-foreground">
-                        收益 <span className={((p.total_return ?? 0) >= 0) ? "text-red-600" : "text-emerald-600"}>{p.total_return !== undefined ? `${(p.total_return * 100).toFixed(1)}%` : "—"}</span>
+                        收益 <span className={pnlColorClass(p.total_return)}>{p.total_return !== undefined ? `${(p.total_return * 100).toFixed(1)}%` : "—"}</span>
                         {' · '}回撤 {p.max_drawdown !== undefined ? `${(p.max_drawdown * 100).toFixed(1)}%` : "—"}
                       </p>
                     )}
@@ -125,7 +126,7 @@ export default function Pool() {
                       <TableRow key={r.index}>
                         <TableCell className="font-mono text-xs text-muted-foreground">{r.index}</TableCell>
                         <TableCell><code className="text-xs">{r.expr}</code></TableCell>
-                        <TableCell className={`text-right font-mono text-xs ${(r.weight||0) >= 0 ? "text-red-600" : "text-emerald-600"}`}>{r.weight}</TableCell>
+                        <TableCell className={`text-right font-mono text-xs ${pnlColorClass(r.weight)}`}>{r.weight}</TableCell>
                         <TableCell className="text-right font-mono text-xs">{r.ic}</TableCell>
                       </TableRow>
                     ))}

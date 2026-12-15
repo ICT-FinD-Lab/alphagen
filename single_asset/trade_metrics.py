@@ -18,8 +18,9 @@ ret 为样本外逐日收益（target = close[t+h]/close[t]-1）；
 strat_ret = pos*ret - turnover*(open_cost+close_cost)；
 equity = cumprod(1+strat_ret)；指标由 equity/strat_ret 导出。
 
-横截面口径下 signal/ret 为 [T,N]，先沿时间维度压成等权组合：
-仓位与收益按标的求均（组合层再用同一套公式），避免把横截面当单标的。
+横截面口径下（挖掘池组合信号、LGBM 横截面 pred/y）signal/ret 为 [T,N]，
+与单标的统一走 reshape(-1) 拍平成一条样本序列后套用同一套公式；这是一致性
+优先的简化口径（不逐标的建组合），落盘指标用于横向对比而非精确交易复盘。
 """
 from __future__ import annotations
 
