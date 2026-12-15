@@ -103,7 +103,12 @@ Windows（双击 `web\start.bat`，或在项目根目录执行）：
 web\start.bat
 ```
 
-Windows 脚本会自动探测 Python / pnpm，缺依赖时给出明确提示并停留（不会一闪而过）；随后新开两个窗口分别跑后端与前端，实时日志直接显示在这两个窗口里。关闭这两个窗口即停止服务。访问地址与上面相同。若双击后窗口一闪而过，请改用 cmd 在根目录执行 `web\start.bat` 查看报错。
+Windows 脚本（`web/start.bat`）双击即用，会**全自动**处理环境：
+- **自动装依赖**：缺 Python 包时 `pip install -r requirements.txt`；缺 pnpm 时用 corepack/npm 自动装；缺前端 `node_modules` 时自动 `pnpm install`。
+- **自动清端口**：启动前检测 8000 / 5173，被占用则 `taskkill` 掉占用进程再启动，无需手动处理。
+- **不闪退**：缺 Python 时给出明确提示并停留；后端/前端各开一个窗口显示实时日志，关闭这两个窗口即停止服务。访问地址与上面相同。
+
+前置条件：需先装好 **Python 3.9+**（勾选 Add Python to PATH）与 **Node.js 20+**；这两个运行时本身无法脚本自动安装，其余依赖全自动。若双击后窗口一闪而过，请改用 cmd 在根目录执行 `web\start.bat` 查看报错。
 
 产物（`*_pool.json`、`alpha158_lgbm_*.json`、`naive_*.json`）默认在 `./out/single_asset/`。
 

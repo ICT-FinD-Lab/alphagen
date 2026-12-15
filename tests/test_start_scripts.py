@@ -5,8 +5,10 @@ web/start.sh（Linux/macOS）与 web/start.bat（Windows）必须保持等价：
 同一后端入口、同一前端命令、同一端口，各自平台用各自的后台/前台方式。
 避免日后只改一边，导致某一平台用户拿到过时脚本。
 
-Windows 双击场景特别守护：必须做环境探测、失败明确提示、子窗口保持打开、
-结尾暂停，否则窗口一闪而过，用户会误以为"没启动"。
+Windows 双击场景特别守护：
+  1. 环境探测、失败明确提示、子窗口保持打开、结尾暂停（防一闪而过）；
+  2. 缺失依赖自动安装（Python 包 / pnpm / 前端 node_modules）；
+  3. 端口占用自动杀掉（netstat 定位 PID + taskkill 释放）。
 
 本测试不依赖 Windows 环境，只做文本契约校验，Linux 上同样运行。
 """
@@ -51,3 +53,28 @@ def test_platform_specific_contract():
     assert "cmd /k" in bat
     assert ":fail" in bat
     assert "pause" in bat
+
+
+def test_auto_install_contract():
+    """缺失依赖必须自动安装：Python 包、pnpm、前端 node_modules。"""
+    bat = BAT.read_text(encoding="utf-8-sig")
+    # Python 依赖：探测 import 失败则 pip install -r requirements.txt
+    assert "import uvicorn, fastapi, numpy, pandas, pydantic" in bat
+    assert "pip install -r" in bat
+    assert "requirements.txt" in bat
+    # pnpm：corepack / npm 兜底安装
+    assert "corepack enable" in bat
+    assert "npm i -g pnpm" in bat
+    # 前端依赖：node_modules 缺失则 pnpm install
+    assert "node_modules" in bat
+    assert "pnpm install" in bat
+
+
+def test_port_cleanup_contract():
+    """端口占用必须自动杀掉：netstat 定位 PID + taskkill 释放。"""
+    bat = BAT.read_text(encoding="utf-8-sig")
+    assert "netstat -ano" in bat
+    assert "LISTENING" in bat
+    assert "taskkill /F /PID" in bat
+    assert "call :freeport 8000" in bat
+    assert "call :freeport 5173" in bat
