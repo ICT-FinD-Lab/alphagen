@@ -28,14 +28,12 @@
 from __future__ import annotations
 
 import re
-from typing import Dict, List, Optional, Tuple
+from typing import List, Optional
 
 import numpy as np
 
 from alphagen.config import OPERATORS
-from alphagen.data.expression import Expression, Feature
 from alphagen.data.parser import ExpressionParser
-from alphagen.data.feature_type import FeatureType
 
 # 官方 gplearn API
 from gplearn.genetic import SymbolicRegressor
@@ -194,7 +192,6 @@ def run_gp_official(
 
     # 从 SharedContext 取训练张量 [T, F, N] 与目标收益
     arr = ctx.train_data.data.detach().cpu().numpy()
-    target_expr = Feature(FeatureType.CLOSE)
     # 目标收益与 engine 一致：Ref(close,-h)/close - 1；但这里用 calculator 的 target
     # 直接对训练张量逐年算：未来 target_horizon 期收益
     h = int(getattr(ctx, "target_horizon", 5))

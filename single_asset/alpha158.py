@@ -51,9 +51,6 @@ from alphagen.data.feature_type import FeatureType
 from single_asset.alpha158_official import (
     QLIB_WINDOWS as WINDOWS,          # 官方默认窗口，单一真相源
     QIBL_EPS as EPS,
-    KBAR_FORMULAS,
-    PRICE_FORMULAS,
-    ROLLING_TEMPLATES,
     official_factor_names,
 )
 
@@ -321,7 +318,7 @@ def run_single(
     from single_asset.data import load_data
     from single_asset.calculator import TimeSeriesAlphaCalculator
     from alphagen.data.expression import Feature, Ref
-    from alphagen.models.linear_alpha_pool import MseAlphaPool, MeanStdAlphaPool
+    from alphagen.models.linear_alpha_pool import MseAlphaPool
 
     dev = torch.device(device)
     max_future = max(30, target_horizon + 5)

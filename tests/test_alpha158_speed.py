@@ -12,7 +12,7 @@ import pytest
 
 from single_asset.alpha158 import (
     _rolling_slope, _rolling_rsquare, _rolling_resi,
-    _rolling_idxmax, _rolling_idxmin, _rolling_rank,
+    _rolling_idxmax, _rolling_idxmin,
     compute_alpha158, WINDOWS,
 )
 from single_asset.alpha158_official import official_factor_names

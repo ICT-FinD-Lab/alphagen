@@ -6,7 +6,6 @@ IC / RankIC 计算的官方库交叉验证单测。
 官方统计函数比对，确保替换后行为不漂移。
 """
 import numpy as np
-import pytest
 import torch
 from scipy.stats import pearsonr, spearmanr
 

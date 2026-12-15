@@ -88,7 +88,6 @@ def _check_numeric(df: pd.DataFrame, errors: List[str], warnings: List[str], sta
     # 先独立统计非数值单元格：pandera coerce 会把它们转成 NaN，
     # 故从原始列用 to_numeric(errors="coerce") 反查更精确、不重复。
     for col in sorted(REQUIRED_OHLCV & set(df.columns)):
-        coerced = pd.to_numeric(df[col], errors="coerce")
         raw_is_num = pd.to_numeric(df[col], errors="coerce").notna()
         # 原值非空但无法解析 -> non_numeric
         bad_mask = df[col].notna() & ~raw_is_num

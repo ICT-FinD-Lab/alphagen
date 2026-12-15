@@ -8,7 +8,6 @@
 """
 import numpy as np
 import pandas as pd
-import pytest
 import torch
 
 from alphagen.data.feature_type import FeatureType

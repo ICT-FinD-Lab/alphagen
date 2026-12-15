@@ -7,7 +7,6 @@ import torch
 
 from single_asset.engine import SharedContext
 from alphagen.rl.env.wrapper import AlphaEnv, SIZE_OP
-from alphagen.data.tokens import FeatureToken
 from alphagen.data.feature_type import FeatureType
 
 

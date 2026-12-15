@@ -22,7 +22,6 @@ from torch import Tensor
 from alphagen.data.calculator import TensorAlphaCalculator
 from alphagen.data.expression import Expression
 from alphagen.utils.correlation import _rank_data_1d, batch_pearsonr, batch_spearmanr
-from alphagen.utils.pytorch_utils import normalize_by_day
 
 
 def _clean_pair(a: Tensor, b: Tensor) -> Tuple[Tensor, Tensor]:

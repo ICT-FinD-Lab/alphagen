@@ -13,7 +13,6 @@ from __future__ import annotations
 import json
 
 import numpy as np
-import pytest
 
 from single_asset.trade_metrics import signal_to_metrics, pool_backtest_metrics
 

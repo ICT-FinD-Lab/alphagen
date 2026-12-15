@@ -15,7 +15,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from web.api.main import app, _build_command
+from web.api.main import app
 from web.api.catalog import CATALOG
 
 REPO_ROOT = Path(__file__).resolve().parents[1]

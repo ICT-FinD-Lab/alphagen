@@ -2,8 +2,6 @@
 
 守护线程数决策逻辑：小批量 RL 训练在小核数上最优，多核机器上必须设上限防超订。
 """
-import pytest
-
 from alphagen.utils.threads import recommend_threads, configure_threads
 
 
