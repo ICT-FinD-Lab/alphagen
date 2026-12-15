@@ -18,6 +18,9 @@ export default function Compare() {
   const [data, setData] = React.useState<any[]>([])
   const [note, setNote] = React.useState("")
   React.useEffect(() => { api.compare().then((d) => { setData(d.items || []); setNote(d.note) }).catch(() => {}) }, [])
+  // Naive 恒定信号 IC/RankIC 恒为 0，画进对比柱图会被误读为「表现最差」；其价值在收益/回撤，见特性卡片与说明。
+  const chartData = data.filter((d) => d.tag !== "naive")
+  const lgbm = data.find((d) => d.tag === "alpha158_lgbm")
 
   return (
     <div className="space-y-4">
@@ -29,24 +32,24 @@ export default function Compare() {
       <div className="grid gap-4 lg:grid-cols-2">
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">IC / RankIC 对比</CardTitle>
-            <CardDescription>各方法参考值</CardDescription>
+            <CardTitle className="text-base">IC / RankIC 对比（示意）</CardTitle>
+            <CardDescription>内置示意参考值，非实测；实际以训练产物为准。Naive 恒定信号无 IC，未纳入</CardDescription>
           </CardHeader>
           <CardContent className="pl-2">
             <div className="h-[300px]">
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={data} margin={{ left: 8, right: 8 }}>
+                <BarChart data={chartData} margin={{ left: 8, right: 8 }}>
                   <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#eee" />
                   <XAxis dataKey="method" tick={{ fontSize: 9 }} interval={0} />
                   <YAxis tick={{ fontSize: 10 }} domain={[0, 0.2]} />
                   <Tooltip contentStyle={{ fontSize: 12, borderRadius: 8 }} />
                   <Legend wrapperStyle={{ fontSize: 11 }} />
-                  <ReferenceLine y={0.12} stroke="#c2410c" strokeDasharray="4 3" label={{ value: "LGBM 基线", position: "right", fill: "#c2410c", fontSize: 9 }} />
+                  {lgbm && <ReferenceLine y={lgbm.ic} stroke="#c2410c" strokeDasharray="4 3" label={{ value: "LGBM 基线（示意）", position: "right", fill: "#c2410c", fontSize: 9 }} />}
                   <Bar dataKey="ic" name="IC" radius={[4, 4, 0, 0]} isAnimationActive={false}>
-                    {data.map((d, i) => <Cell key={i} fill={d.color} />)}
+                    {chartData.map((d, i) => <Cell key={i} fill={d.color} />)}
                   </Bar>
                   <Bar dataKey="rank_ic" name="RankIC" radius={[4, 4, 0, 0]} fillOpacity={0.5} isAnimationActive={false}>
-                    {data.map((d, i) => <Cell key={i} fill={d.color} />)}
+                    {chartData.map((d, i) => <Cell key={i} fill={d.color} />)}
                   </Bar>
                 </BarChart>
               </ResponsiveContainer>

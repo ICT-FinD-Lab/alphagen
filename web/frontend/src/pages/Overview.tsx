@@ -35,7 +35,7 @@ function KpiCard({ title, value, delta, trend, icon: Icon, color }: any) {
         <div className="text-2xl font-bold tracking-tight">{value}</div>
         <div className="mt-1 flex items-center gap-1 text-xs">
           {delta !== undefined && (
-            <span className={up ? "text-emerald-600" : "text-red-600"}>
+            <span className={up ? "text-red-600" : "text-emerald-600"}>
               {up ? <ArrowUpRight className="mr-0.5 inline h-3 w-3" /> : <ArrowDownRight className="mr-0.5 inline h-3 w-3" />}
               {Math.abs(delta)}%
             </span>
@@ -77,11 +77,13 @@ export default function Overview() {
   const [tasks, setTasks] = React.useState<any[]>([])
   const [pools, setPools] = React.useState<any[]>([])
   const [equity, setEquity] = React.useState<number[]>([])
+  const [dataCount, setDataCount] = React.useState<number>(0)
 
   React.useEffect(() => {
     api.systemStatus().then(setStatus).catch(() => {})
     api.trainList().then((d) => setTasks(d.items || [])).catch(() => {})
     api.poolList().then((d) => setPools(d.items || [])).catch(() => {})
+    api.dataList().then((d) => setDataCount((d.items || []).length)).catch(() => {})
     api.backtest({ expression: "", data: "", params: {} }).then((d) => {
       if (d.ok) setEquity(d.equity)
     }).catch(() => {})
@@ -93,16 +95,19 @@ export default function Overview() {
   )
 
   const running = tasks.filter((t) => t.status === "running" || t.status === "queued").length
-  const bestIc = pools.length ? Math.max(...pools.map((p) => p.best_ic || 0)) : 0
+  // 只有挖掘因子池的 best_ic 才是样本外 IC；两类基线口径不同
+  // （Alpha158+LGBM 用 oos_ic、Naive 用年化收益），必须排除后再取 max，避免混口径误读。
+  const icPools = pools.filter((p) => (p.kind === "pool" || p.demo) && typeof p.best_ic === "number")
+  const bestIc = icPools.length ? Math.max(...icPools.map((p) => p.best_ic)) : 0
 
   return (
     <div className="space-y-6">
       {/* KPI 卡片 */}
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-        <KpiCard title="已保存因子池" value={status?.stats?.saved_pools ?? pools.length} delta={12.5} trend="较上周" icon={Layers3} color="#7c3aed" />
-        <KpiCard title="最佳组合 IC" value={bestIc ? bestIc.toFixed(4) : "—"} delta={4.2} trend="样本外" icon={TrendingUp} color="#2563eb" />
+        <KpiCard title="已保存因子池" value={status?.stats?.saved_pools ?? pools.length} trend="含挖掘池与基线产物" icon={Layers3} color="#7c3aed" />
+        <KpiCard title="最佳因子池 IC" value={bestIc ? bestIc.toFixed(4) : "—"} trend="样本外 · 仅挖掘池" icon={TrendingUp} color="#2563eb" />
         <KpiCard title="训练任务" value={tasks.length} trend={`${running} 个运行中`} icon={FlaskConical} color="#0891b2" />
-        <KpiCard title="数据集" value={1 + (status ? 0 : 0)} trend="本地 OHLCV" icon={Database} color="#ea580c" />
+        <KpiCard title="数据集" value={dataCount} trend="本地 OHLCV" icon={Database} color="#ea580c" />
       </div>
 
       <div className="grid gap-4 lg:grid-cols-7">
@@ -252,22 +257,24 @@ function LineChartIcon(props: any) { return <TrendingUp {...props} /> }
 function CompareMini() {
   const [data, setData] = React.useState<any[]>([])
   React.useEffect(() => { api.compare().then((d) => setData(d.items || [])).catch(() => {}) }, [])
+  // Naive 为恒定信号、IC 恒为 0，画进 IC 对比柱图会误导为「表现最差」，故排除。
+  const chartData = data.filter((d) => d.tag !== "naive")
   return (
     <Card className="lg:col-span-3">
       <CardHeader>
-        <CardTitle className="text-base">方法 IC 对比</CardTitle>
-        <CardDescription>各挖掘方法的参考 RankIC</CardDescription>
+        <CardTitle className="text-base">方法 RankIC 对比</CardTitle>
+        <CardDescription>内置示意参考值（非实测）；Naive 恒定信号无 IC，未纳入</CardDescription>
       </CardHeader>
       <CardContent>
         <div className="h-[280px]">
           <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={data} layout="vertical" margin={{ left: 0, right: 16 }}>
+            <BarChart data={chartData} layout="vertical" margin={{ left: 0, right: 16 }}>
               <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#eee" />
               <XAxis type="number" tick={{ fontSize: 11 }} domain={[0, 0.2]} />
               <YAxis type="category" dataKey="method" tick={{ fontSize: 10 }} width={92} />
-              <Tooltip contentStyle={{ fontSize: 12, borderRadius: 8 }} formatter={(v: any) => [v, "RankIC"]} />
+              <Tooltip contentStyle={{ fontSize: 12, borderRadius: 8 }} formatter={(v: any) => [v, "RankIC（示意）"]} />
               <Bar dataKey="rank_ic" radius={[0, 4, 4, 0]} barSize={16} isAnimationActive={false}>
-                {data.map((d, i) => <Cell key={i} fill={d.color} />)}
+                {chartData.map((d, i) => <Cell key={i} fill={d.color} />)}
               </Bar>
             </BarChart>
           </ResponsiveContainer>

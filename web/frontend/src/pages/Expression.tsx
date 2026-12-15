@@ -104,7 +104,7 @@ export default function Expression() {
                     ))}
                   </div>
                 </ScrollArea>
-                <p className="mt-2 text-[10px] text-muted-foreground">注：灰色说明该算子不在 config.OPERATORS 默认启用集合，可按需加入。</p>
+                <p className="mt-2 text-[10px] text-muted-foreground">注：当前 44 个算子已全部默认启用，均可直接点击插入；颜色区分算子类别（一元 / 二元 / 滚动 / 双序列滚动）。</p>
               </TabsContent>
 
               <TabsContent value="features" className="mt-3">

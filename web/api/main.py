@@ -657,7 +657,7 @@ def _param_env(method_key: str, params: Dict[str, Any]) -> Dict[str, str]:
 
 
 def _policy_args(params: Dict[str, Any]) -> List[str]:
-    """把策略网络(换脑子)+因子池相关参数转成命令行参数，供两个 RL 方法共用。"""
+    """把策略网络(换脑子)+因子池相关参数转成命令行参数，供 RL 方法（单一方法、多种换脑子网络）共用。"""
     return [
         "--policy", str(params.get("policy", "lstm")),
         "--n_layers", str(params.get("n_layers", 2)),
@@ -1014,6 +1014,7 @@ def pool_list():
         items.append({
             "path": str(demo), "name": demo.name, "size": 5,
             "best_ic": 0.1432, "modified": datetime.now().isoformat(), "demo": True,
+            "kind": "pool", "metric_label": "IC",
         })
     return {"items": sorted(items, key=lambda x: x["modified"], reverse=True)}
 
@@ -1056,6 +1057,21 @@ def pool_detail(path: str):
             else:
                 continue
             rows.append({"index": i, "expr": str(fname), "weight": _fmt_num(imp, 5), "ic": None})
+    elif d.get("method") == "naive":
+        # Naive 买入持有基线：无表达式、无特征重要性，恒定信号 IC=0。
+        # 用收益/风险指标作为明细行展示，避免点进去一片空白或误标成 IC。
+        kind = "baseline"
+        best_ic = None  # 恒定信号无 IC 可比，不填充 best_ic 以免被当成 IC
+        eval_cnt = d.get("n_oos") or d.get("n_oos_days")
+        metric_rows = [
+            ("累计收益 total_return", d.get("total_return")),
+            ("年化收益 annual_return", d.get("annual_return")),
+            ("年化波动 annual_vol", d.get("annual_vol")),
+            ("夏普比率 sharpe", d.get("sharpe")),
+            ("最大回撤 max_drawdown", d.get("max_drawdown")),
+        ]
+        for i, (label, val) in enumerate(metric_rows):
+            rows.append({"index": i, "expr": label, "weight": _fmt_num(val, 5), "ic": None})
     else:
         kind = "unknown"
         best_ic = d.get("best_ic_ret")
@@ -1063,7 +1079,10 @@ def pool_detail(path: str):
     return {
         "name": p.name,
         "kind": kind,
+        "method": d.get("method"),
         "best_ic": _fmt_num(best_ic),
+        "metric_label": "年化收益" if d.get("method") == "naive" else "IC",
+        "note": d.get("compare_note"),
         "eval_cnt": eval_cnt,
         "rows": rows,
     }

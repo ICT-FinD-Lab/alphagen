@@ -32,6 +32,14 @@ def out_dir(tmp_path, monkeypatch):
         "oos_ic": 0.1200, "oos_rank_ic": 0.0922, "n_oos": 800,
         "top_features": [["RSQR5", 0.31], ["IMXD20", 0.22], ["CORR10", 0.15]],
     }))
+    # Naive 基线产物（无 exprs、无 top_features，恒定信号 IC=0）
+    (tmp_path / "naive_single.json").write_text(json.dumps({
+        "method": "naive", "model": "buy-and-hold", "mode": "single",
+        "oos_ic": 0.0, "oos_rank_ic": 0.0, "n_oos": 500,
+        "total_return": 0.25, "annual_return": 0.12, "annual_vol": 0.18,
+        "sharpe": 0.67, "max_drawdown": -0.15,
+        "compare_note": "Naive 为恒定信号（IC 恒为 0），请用收益/回撤对比。",
+    }))
     return tmp_path
 
 
@@ -65,6 +73,34 @@ def test_pool_detail_pool_unchanged(out_dir):
     assert d["best_ic"] == pytest.approx(0.1345)
     assert len(d["rows"]) == 2
     assert d["rows"][0]["expr"] == "Ref($close, 20)"
+
+
+def test_pool_list_naive_metric_label_not_ic(out_dir):
+    """Naive 的年化收益不得被标注成 IC，避免 KPI 混口径误读。"""
+    items = client.get("/api/pool/list").json()["items"]
+    by_name = {i["name"]: i for i in items}
+    naive = by_name["naive_single.json"]
+    assert naive["kind"] == "baseline"
+    assert naive["metric_label"] == "年化收益"
+    assert naive["best_ic"] == pytest.approx(0.12)  # annual_return, not IC
+    # 真正的挖掘池与 LGBM 仍标注 IC
+    assert by_name["rl_pool.json"]["metric_label"] == "IC"
+    assert by_name["alpha158_lgbm_single.json"]["metric_label"] == "IC"
+
+
+def test_pool_detail_naive_not_empty(out_dir):
+    """Naive 产物点开不得空白/归为 unknown，应以收益风险指标作明细，且不伪装成 IC。"""
+    d = client.get("/api/pool/detail", params={"path": str(out_dir / "naive_single.json")}).json()
+    assert d["kind"] == "baseline"
+    assert d["method"] == "naive"
+    assert d["metric_label"] == "年化收益"
+    assert d["best_ic"] is None  # 恒定信号无 IC，不填以免被当 IC
+    assert d["eval_cnt"] == 500
+    assert "恒定信号" in d["note"]
+    assert len(d["rows"]) == 5
+    assert d["rows"][0]["expr"].startswith("累计收益")
+    assert d["rows"][0]["weight"] == pytest.approx(0.25)
+    assert all(r["ic"] is None for r in d["rows"])
 
 
 def test_pool_list_dedup(out_dir):

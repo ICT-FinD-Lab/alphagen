@@ -113,7 +113,7 @@ POLICY_OPTIONS = [
     {"value": "decoder", "label": "Transformer 解码器式（已专项提速，可对比实验）"},
 ]
 
-# 两个 RL 方法共用的因子池参数（原来 MeanStdAlphaPool 是死代码，现可选）
+# RL 方法共用的因子池参数（不同「换脑子」策略网络共享；MeanStdAlphaPool 可选）
 POOL_PARAMS = [
     {"key": "pool_type", "label": "因子池类型", "type": "select",
      "options": ["mse", "mean_std"],
@@ -125,7 +125,7 @@ POOL_PARAMS = [
      "desc": "因子权重 L1 正则，抑制过拟合；设为 0 时走更快的最小二乘解。"},
 ]
 
-# 两个 RL 方法共用的网络参数。showWhen 控制前端条件显示：
+# RL 方法（含多种「换脑子」策略网络）共用的网络参数。showWhen 控制前端条件显示：
 # n_head / d_ffn 仅在非 lstm 时显示。
 NETWORK_PARAMS = [
     {"key": "policy", "label": "策略网络(换脑子)", "type": "select",
@@ -204,8 +204,8 @@ OUTPUT_PARAMS = [
 ]
 
 # ---------------------------------------------------------------------------
-# 公共参数：4 种挖掘方法(RL/GP/LLM/Alpha158+LGBM)都可 single/cross 双口径挖掘
-# 数据统一走 CSV/Parquet，评价统一走时序/横截面 IC
+# 公共参数：全部 5 种方法（3 挖掘 RL/GP/LLM + 2 基线 Alpha158+LGBM/Naive）均可 single/cross 双口径
+# 数据统一走 CSV/Parquet，评价统一走时序/横截面 IC（Naive 恒定信号 IC=0，用收益/回撤对照）
 # ---------------------------------------------------------------------------
 # 双口径公共参数：挖掘方法共享（single=单标的时序IC / cross=横截面面板IC）
 MODE_PARAMS = [

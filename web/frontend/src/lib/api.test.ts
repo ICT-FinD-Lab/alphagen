@@ -210,6 +210,25 @@ describe('catalog 契约：$tr 特征与 ATR 预设（前端动态渲染的真�
     expect(d.methods.some((m: any) => m.key === 'naive' && m.category === 'baseline')).toBe(true)
   })
 
+  it('compare 的 Naive 项带基线标记与零 IC，供图表正确排除混口径', async () => {
+    // Compare/Overview 图表依赖 category/is_baseline/tag 排除 Naive 的 0 IC 柱，
+    // 守护后端不得回退这些字段，否则 Naive 又被误画成「表现最差」。
+    const items = [
+      { tag: 'single_asset', category: 'mining', is_baseline: false, ic: 0.1345, rank_ic: 0.1644, color: '#2563eb', method: 'RL' },
+      { tag: 'alpha158_lgbm', category: 'baseline', is_baseline: true, ic: 0.12, rank_ic: 0.0922, color: '#c2410c', method: 'LGBM' },
+      { tag: 'naive', category: 'baseline', is_baseline: true, ic: 0, rank_ic: 0, color: '#64748b', method: 'Naive' },
+    ]
+    const fetchSpy = vi.fn().mockResolvedValue(resp({ note: '示意', items }))
+    vi.stubGlobal('fetch', fetchSpy)
+    const d = await api.compare()
+    expect(d.items).toHaveLength(3)
+    const naive = d.items.find((x: any) => x.tag === 'naive')
+    expect(naive.is_baseline).toBe(true)
+    expect(naive.category).toBe('baseline')
+    // 图表应只画 ic>0 的有信号方法
+    expect(d.items.filter((x: any) => x.tag !== 'naive')).toHaveLength(2)
+  })
+
   it('catalog 原样透传 158 条 Alpha158 预设，前端无需硬编码', async () => {
     const presets = Array.from({ length: 158 }, (_, i) => ({
       name: `Alpha158 · F${i}`,

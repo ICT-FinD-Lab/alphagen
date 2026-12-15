@@ -40,8 +40,11 @@ export default function Pool() {
           <CardContent><div className="text-2xl font-bold">{pools.length}</div></CardContent>
         </Card>
         <Card>
-          <CardHeader className="flex flex-row items-center justify-between pb-2"><CardTitle className="text-sm text-muted-foreground">最佳指标（IC / 年化收益）</CardTitle><Trophy className="h-4 w-4 text-amber-500" /></CardHeader>
-          <CardContent><div className="text-2xl font-bold text-emerald-600">{detail?.best_ic ?? "—"}</div></CardContent>
+          <CardHeader className="flex flex-row items-center justify-between pb-2"><CardTitle className="text-sm text-muted-foreground">{detail?.kind === "baseline" ? "样本外 IC（基线）" : "最佳组合 IC"}</CardTitle><Trophy className="h-4 w-4 text-amber-500" /></CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold text-emerald-600">{detail?.best_ic ?? "—"}</div>
+            <p className="mt-1 text-[10px] text-muted-foreground">{detail?.kind === "baseline" ? "LGBM 基线的样本外 IC，与挖掘同口径" : "挖掘因子池组合的样本外 IC"}</p>
+          </CardContent>
         </Card>
         <Card>
           <CardHeader className="flex flex-row items-center justify-between pb-2"><CardTitle className="text-sm text-muted-foreground">当前池因子数</CardTitle><Activity className="h-4 w-4 text-sky-500" /></CardHeader>
@@ -74,8 +77,11 @@ export default function Pool() {
         <div className="space-y-4 lg:col-span-9">
           <Card>
             <CardHeader>
-              <CardTitle className="text-base">因子明细</CardTitle>
-              <CardDescription>{detail?.name} · 评估次数 {detail?.eval_cnt ?? "—"}</CardDescription>
+              <CardTitle className="text-base">{detail?.method === "naive" ? "买入持有指标" : detail?.kind === "baseline" ? "基线特征重要性" : "因子明细"}</CardTitle>
+              <CardDescription>
+                {detail?.name} · {detail?.method === "naive" ? "样本外交易日" : "评估次数"} {detail?.eval_cnt ?? "—"}
+                {detail?.note && <span className="mt-1 block text-[10px]">{detail.note}</span>}
+              </CardDescription>
             </CardHeader>
             <CardContent>
               {loading ? (
@@ -85,8 +91,8 @@ export default function Pool() {
                   <TableHeader>
                     <TableRow>
                       <TableHead className="w-12">#</TableHead>
-                      <TableHead>表达式</TableHead>
-                      <TableHead className="text-right">权重</TableHead>
+                      <TableHead>{detail?.method === "naive" ? "指标" : detail?.kind === "baseline" ? "特征" : "表达式"}</TableHead>
+                      <TableHead className="text-right">{detail?.method === "naive" ? "数值" : "权重"}</TableHead>
                       <TableHead className="text-right">IC</TableHead>
                     </TableRow>
                   </TableHeader>

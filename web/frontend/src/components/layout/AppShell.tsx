@@ -35,7 +35,7 @@ const TITLES: Record<string, { title: string; sub: string }> = {
   "/pool": { title: "因子池 · ④ 产出", sub: "查看挖掘出的因子、权重与 IC 表现" },
   "/expression": { title: "表达式实验室 · ⑤ 评估", sub: "编写、校验并实时评估 Alpha 表达式" },
   "/backtest": { title: "策略回测 · ⑥ 验证", sub: "用选中的因子运行策略回测" },
-  "/compare": { title: "方法对比 · ⑦ 对比", sub: "四种挖掘方法的特性与表现对比" },
+  "/compare": { title: "方法对比 · ⑦ 对比", sub: "3 挖掘方法 + 2 基线的特性与表现对比" },
 }
 
 export function AppShell({ children }: { children: React.ReactNode }) {
@@ -191,7 +191,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <kbd className="ml-2 rounded border bg-background px-1 font-mono text-[10px]">⌘K</kbd>
             </div>
             <Badge variant="info" className="hidden gap-1 sm:inline-flex">
-              <Zap className="h-3 w-3" /> 4 算法 · 双口径因子挖掘
+              <Zap className="h-3 w-3" /> 3 挖掘 + 2 基线 · 双口径
             </Badge>
             <Button variant="ghost" size="icon"><Bell className="h-4 w-4" /></Button>
             <Button variant="ghost" size="icon"><CircleHelp className="h-4 w-4" /></Button>

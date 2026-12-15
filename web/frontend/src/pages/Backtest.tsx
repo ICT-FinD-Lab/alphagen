@@ -47,7 +47,7 @@ export default function Backtest() {
         <Card>
           <CardHeader>
             <CardTitle className="text-base">回测配置</CardTitle>
-            <CardDescription>映射自 QlibBacktest / TopkDropoutStrategy</CardDescription>
+            <CardDescription>单标的择时简化回测：信号 → 仓位（tanh）→ 净值</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
             <div>
@@ -92,7 +92,7 @@ export default function Backtest() {
               {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />} 运行回测
             </Button>
             <p className="text-[10px] leading-relaxed text-muted-foreground">
-              注：单标的模式用「信号→仓位(tanh)」的择时简化回测；原项目 backtest.py 的 TopkDropoutStrategy 为多股票组合策略，需要 Qlib 数据。
+              注：本项目为单标的择时简化回测，未采用原项目 Qlib 的 TopkDropoutStrategy 多股票组合策略。图中「基准净值」为买入持有，即「方法对比」页的 Naive 基线（样本外起点买入后不动），可直观看出策略是否跑赢「不折腾」下限。
             </p>
           </CardContent>
         </Card>
