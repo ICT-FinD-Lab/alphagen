@@ -17,6 +17,7 @@
 from typing import Any, Dict, List
 
 from web.api.config_store import schema_for_catalog
+from single_asset.alpha158_official import alpha158_expressions
 
 # ---------------------------------------------------------------------------
 # 1. 算子全集（含元数 / 类别 / 中文说明）。Operators = config.OPERATORS 默认启用
@@ -63,6 +64,15 @@ OPERATORS: List[Dict[str, Any]] = [
     {"name": "Cov", "arity": 2, "kind": "pair_rolling", "desc": "N 日协方差", "enabled": True},
     {"name": "Corr", "arity": 2, "kind": "pair_rolling", "desc": "N 日相关系数", "enabled": True},
     {"name": "Beta", "arity": 2, "kind": "pair_rolling", "desc": "CAPM Beta=Cov/Var(近零置0)【新】", "enabled": True},
+    # ---- Alpha158 缺口：单输入滚动（隐式时间轴/分位/排名/极值位置）----
+    {"name": "Slope", "arity": 1, "kind": "rolling", "desc": "Alpha158 BETA：价格对时间轴回归斜率【新】", "enabled": True},
+    {"name": "Rsquare", "arity": 1, "kind": "rolling", "desc": "Alpha158 RSQR：时间回归 R²【新】", "enabled": True},
+    {"name": "Resi", "arity": 1, "kind": "rolling", "desc": "Alpha158 RESI：末日回归残差【新】", "enabled": True},
+    {"name": "Quantile20", "arity": 1, "kind": "rolling", "desc": "Alpha158 QTLD：20% 分位数【新】", "enabled": True},
+    {"name": "Quantile80", "arity": 1, "kind": "rolling", "desc": "Alpha158 QTLU：80% 分位数【新】", "enabled": True},
+    {"name": "TSRank", "arity": 1, "kind": "rolling", "desc": "Alpha158 RANK：当前值窗口内分位（越大越高，修正旧 Rank 方向）【新】", "enabled": True},
+    {"name": "IdxMax", "arity": 1, "kind": "rolling", "desc": "Qlib IdxMax：距最高点天数(0..N-1)，配 /N 得 IMAX【新】", "enabled": True},
+    {"name": "IdxMin", "arity": 1, "kind": "rolling", "desc": "Qlib IdxMin：距最低点天数(0..N-1)，配 /N 得 IMIN【新】", "enabled": True},
 ]
 
 FEATURES: List[Dict[str, Any]] = [
@@ -82,7 +92,7 @@ FEATURES: List[Dict[str, Any]] = [
 ]
 
 DELTA_TIMES = [1, 5, 10, 20, 40]
-CONSTANTS = [-30.0, -10.0, -5.0, -2.0, -1.0, -0.5, -0.01, 0.01, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0]
+CONSTANTS = [-30.0, -10.0, -5.0, -2.0, -1.0, -0.5, 0.0, 1e-12, 0.01, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0]
 
 # 全局配置改为从持久化层动态读取：前端可编辑并真实影响训练子进程
 GLOBAL_CONFIG = schema_for_catalog()
@@ -406,6 +416,13 @@ EXPRESSION_PRESETS = [
     {"name": "ATR-14 (真实波幅均值)", "expr": "Mean($tr,14)"},
     {"name": "ATR-EMA-14", "expr": "Ema($tr,14)"},
     {"name": "波动率调整动量", "expr": "Div(Sub($close,Ref($close,20)),Mean($tr,20))"},
+]
+
+# Alpha158 全量因子：由官方公式派生出的 AlphaGen 前缀表达式，
+# 前端「示例」Tab 自动渲染为可一键载入的 158 条预设。
+EXPRESSION_PRESETS += [
+    {"name": f"Alpha158 · {name}", "expr": expr}
+    for name, expr in alpha158_expressions().items()
 ]
 
 CATALOG = {

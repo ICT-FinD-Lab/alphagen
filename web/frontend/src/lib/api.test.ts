@@ -193,4 +193,17 @@ describe('catalog 契约：$tr 特征与 ATR 预设（前端动态渲染的真�
     expect(d.features.some((f: any) => f.key === 'tr')).toBe(true)
     expect(d.expression_presets.some((p: any) => p.expr === 'Mean($tr,14)')).toBe(true)
   })
+
+  it('catalog 原样透传 158 条 Alpha158 预设，前端无需硬编码', async () => {
+    const presets = Array.from({ length: 158 }, (_, i) => ({
+      name: `Alpha158 · F${i}`,
+      expr: `Mean($close,${i + 5})`,
+    }))
+    const fetchSpy = vi.fn().mockResolvedValue(resp({ expression_presets: presets }))
+    vi.stubGlobal('fetch', fetchSpy)
+    const d = await api.catalog()
+    expect(d.expression_presets).toHaveLength(158)
+    expect(d.expression_presets[0].name).toBe('Alpha158 · F0')
+    expect(d.expression_presets[157].expr).toBe('Mean($close,162)')
+  })
 })

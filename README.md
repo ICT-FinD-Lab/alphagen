@@ -26,7 +26,7 @@
 7. [强化学习「换脑子」](#7-强化学习换脑子)
 8. [Web 看板 AlphaGen Studio](#8-web-看板-alphagen-studio)
 9. [配置体系与参数生效链路](#9-配置体系与参数生效链路)
-10. [回测](#10-回测) — [10.1 算子/特征扩展与日志可观测性](#101-算子--特征扩展与日志可观测性) — [10.2 同花顺 fuyao 真实行情接入](#102-同花顺-fuyao-真实行情接入) — [10.3 ATR 架构决策](#103-atr-的架构决策拆成点级特征--滚动算子)
+10. [回测](#10-回测) — [10.1 算子/特征扩展与日志可观测性](#101-算子--特征扩展与日志可观测性) — [10.2 同花顺 fuyao 真实行情接入](#102-同花顺-fuyao-真实行情接入) — [10.3 ATR 架构决策](#103-atr-的架构决策拆成点级特征--滚动算子) — [10.4 Alpha158 全因子入库决策](#104-alpha158-全因子入库决策算子预设而非新特征)
 11. [研究存档与第三方源码清理](#11-研究存档与第三方源码清理)
 12. [依赖说明](#12-依赖说明)
 13. [文档导航](#13-文档导航)
@@ -65,14 +65,14 @@
 |---|---|---|
 | **因子 / Alpha** | 一个能用行情数据算出来的数值信号，用来预测未来涨跌。比如「20 日收益率」就是一个因子 | `alphagen/data/expression.py` |
 | **表达式树** | 把因子写成一棵运算树，例如 `Sub(Div(Ref($close,20),$close),1)` 表示「20 日前收盘价 / 今天收盘价 − 1」 | `alphagen/data/tree.py`、`parser.py` |
-| **算子（Operator）** | 树上的运算节点：36 个，含 `Add/Sub/Mul/Div`、`Ref/Mean/Std/Delta/Corr/EMA` 及本轮启用的 `Sign/Pow/Skew/Kurt/Rank/CSRank` 与新增的 `Sqrt/Inverse/Sin/Cos/Mod/ArgMax/ArgMin/Beta` | `alphagen/data/expression.py`、`alphagen/config.py` |
-| **特征字段（Feature）** | 表达式可用的行情通道：10 个，OHLCV+VWAP + 本轮新增 `$amount/$return/$turnover_rate/$adj_close`（均可由 OHLCV 派生，缺列自动回退） | `alphagen/data/feature_type.py`、`single_asset/data.py` |
+| **算子（Operator）** | 树上的运算节点：44 个，含 `Add/Sub/Mul/Div`、`Ref/Mean/Std/Delta/Corr/EMA`、`Sqrt/Inverse/Sin/Cos/Mod/ArgMax/ArgMin/Beta` 与 Alpha158 缺口算子 `Slope/Rsquare/Resi/Quantile20/Quantile80/TSRank/IdxMax/IdxMin` | `alphagen/data/expression.py`、`alphagen/config.py` |
+| **特征字段（Feature）** | 表达式可用的行情通道：11 个，OHLCV+VWAP + 派生 `$amount/$return/$turnover_rate/$adj_close` + 点级真实波幅 `$tr`（均可由 OHLCV 派生，缺列自动回退；Alpha158 不扩通道） | `alphagen/data/feature_type.py`、`single_asset/data.py` |
 | **时序 IC** | 单标的口径：把每天当样本，因子值序列与「未来收益」序列的相关系数，越高说明因子越有效 | `single_asset/calculator.py` 的 `TimeSeriesAlphaCalculator` |
 | **横截面 IC** | 多标的口径：每天对所有标的的因子值与未来收益求一次相关，再对时间平均（原版 Qlib 口径，数值已对齐） | `single_asset/calculator.py` 的 `CrossSectionAlphaCalculator` |
 | **双口径开关** | `--mode single\|cross`：所有方法共用同一套表达式/因子池/搜索逻辑，只替换 IC 计算器与数据容器 | `single_asset/engine.py`、`single_asset/panel_data.py` |
 | **因子池（AlphaPool）** | 挖掘过程中保留下来的一批优质因子，用线性组合成一个更强的综合因子，并去冗余（L1 正则 + mutual IC 抑制重复） | `alphagen/models/linear_alpha_pool.py` |
 | **搜索方法** | 在「表达式空间」里找好因子的方式：强化学习（RL，MaskablePPO）、遗传规划（GP，官方 gplearn）、LLM 迭代 | `single_asset/train.py`、`single_asset/all_methods.py`、`single_asset/gp_gplearn.py` |
-| **Alpha158 因子库** | Qlib 经典手工因子集（158 个价量因子）的计算实现，作为 LightGBM 基线的特征来源（不再作为独立挖掘方法暴露） | `single_asset/alpha158.py` |
+| **Alpha158 因子库** | Qlib 经典手工因子集（158 个价量因子）：`alpha158.py` 是 pandas 快内核（喂 LGBM 基线），`alpha158_official.py` 同时派生 158 条可解析 AlphaGen 表达式，前端「示例」Tab 可一键载入任意因子到实验室/回测 | `single_asset/alpha158.py`、`alpha158_official.py` |
 | **Alpha158 + LightGBM 基线** | ★ 强监督学习基线：把 158 个手工因子当特征训练 LightGBM 预测未来收益，样本外 IC 与挖掘方法**同口径可直接比**——用来回答「挖出的因子能否超过机器学习基线」 | `single_asset/alpha158_lgbm.py` |
 | **动作屏蔽（Action Mask）** | 强化学习按前缀语法一步步拼表达式，屏蔽掉不合法的下一步，保证生成的公式一定合法 | `alphagen/rl/env/core.py` |
 | **MaskablePPO** | 带动作屏蔽的 PPO 强化学习算法（来自 sb3_contrib），是原论文的核心 | `single_asset/train.py` |
@@ -110,7 +110,7 @@ alphagen/
 │   ├── all_methods.py         #   GP / LLM 两方法的统一 CLI 入口（均支持 --mode；RL 在 train.py）
 │   ├── train.py               #   ★ RL（MaskablePPO）训练入口（支持 --mode single|cross）
 │   ├── alpha158.py            #   Alpha158 因子计算库（158 个手工因子，供 LGBM 基线使用）
-│   ├── alpha158_official.py   #   ★ Qlib 官方 Alpha158DL 公式定义（158 因子单一真相源 + 自检）
+│   ├── alpha158_official.py   #   ★ Qlib 官方 Alpha158DL 公式定义 + 158 条 AlphaGen 前缀表达式派生（单一真相源）
 │   ├── alpha158_lgbm.py       #   ★ Alpha158 + LightGBM 强基线：手工因子喂 GBDT，样本外 IC 同口径可比
 │   └── smoke_test.py          #   最小全链路自检示例
 ├── web/                       # ★ 前后端分离可视化看板 AlphaGen Studio
@@ -141,6 +141,7 @@ alphagen/
 │   ├── test_correlation_scipy.py # scipy 官方统计交叉验证（秩/Pearson/Spearman，含 NaN/并列）
 │   ├── test_perf_optimizations.py # 性能优化等价性（坐标下降最优性 + 向量化秩次与 scipy 逐元素一致）
 │   ├── test_alpha158_official.py # Qlib 官方 Alpha158 公式契约（158 因子名集合 + 数值语义）
+│   ├── test_alpha158_expressions.py # ★ Alpha158 158 条表达式可解析 + 与 pandas 内核逐因子数值等价 + 不扩 FeatureType
 │   ├── test_policy_positional.py # 官方位置编码公式 + 策略网络"换脑子"工厂契约
 │   ├── test_rl_threads.py     #   RL 线程治理（CPU 核数决策/上限/幂等）
 │   ├── test_rl_action_mask_cache.py # 动作掩码缓存（同状态命中/变状态失效/校验只算一次）
@@ -186,8 +187,8 @@ cd web/frontend && pnpm install && cd ../..
 **安装后先跑测试确认环境健康**（非法数据校验、参数透传、前后端覆盖契约均有自动化守护）：
 
 ```bash
-python -m pytest tests/ -q          # 后端 262 项单元测试（含边界专项 + 官方 GP/LLM/IC/scipy/pandera/Alpha158 契约 + 性能优化等价性 + RL/Transformer 性能专项 + 求值缓存/GP滚动/Alpha158向量化等价性 + 白金迭代 config/backtest/基线可见性/任务生命周期/API安全 + 算子扩展/新特征字段/日志增强 + 同花顺 fuyao 取数 + 参数前端真相源守护 + ATR($tr 派生/横截面分组/表达式组合)）
-cd web/frontend && pnpm test        # 前端 42 项单元测试（vitest）
+python -m pytest tests/ -q          # 后端 272 项单元测试（含边界专项 + 官方 GP/LLM/IC/scipy/pandera/Alpha158 契约 + 性能优化等价性 + RL/Transformer 性能专项 + 求值缓存/GP滚动/Alpha158向量化等价性 + 白金迭代 config/backtest/基线可见性/任务生命周期/API安全 + 算子扩展/新特征字段/日志增强 + 同花顺 fuyao 取数 + 参数前端真相源守护 + ATR($tr 派生/横截面分组/表达式组合) + Alpha158 全因子表达式解析/数值等价）
+cd web/frontend && pnpm test        # 前端 43 项单元测试（vitest）
 ```
 
 ### 4.3 方式一：命令行挖掘（最快上手）
@@ -332,7 +333,7 @@ date,instrument,open,high,low,close,volume,vwap
 > **双口径说明（`--mode single|cross`，4 种算法通用）**：
 > - **单标的模式**（`--mode single`，默认）：一条 OHLCV 时间序列（N=1），用 `TimeSeriesAlphaCalculator` 算时序 IC / RankIC / ICIR / Newey-West t；LightGBM 版还会给出训练集 IC（诊断过拟合）与特征重要性 Top10。
 > - **横截面模式**（`--mode cross`）：long 格式面板 CSV（列 `date,instrument,open,high,low,close,volume[,vwap]`），由 `PanelData` 转成 `[T,F,N]`，用 `CrossSectionAlphaCalculator` 每天对全部标的算一次横截面 IC 再对时间平均。`min_stocks` 控制每日最少有效标的数。
-> - **公平性**：两种口径共用同一目标 `close[t+h]/close[t]-1` 与同一套 IC 函数；横截面 IC 与原版 Qlib 数值一致，所有算法的样本外 `oos_ic` 可直接横向比较。Alpha158 因子库用 pandas/numpy 算齐含 Slope/Quantile/IdxMax 等 AlphaGen 不支持的算子。
+> - **公平性**：两种口径共用同一目标 `close[t+h]/close[t]-1` 与同一套 IC 函数；横截面 IC 与原版 Qlib 数值一致，所有算法的样本外 `oos_ic` 可直接横向比较。Alpha158 快内核仍用 pandas/numpy；Slope/Quantile/IdxMax 等缺口算子已补进 AlphaGen 表达式体系，并由 158 条预设与数值等价测试锁定（详见 10.4）。
 
 > **GP 实现要点**：官方 gplearn 的 `fit` 强制数值输入，无法照搬原论文「字符串表达式终端」技巧（那依赖被删掉的修改版 gplearn）。本项目做法是把一组真实 AlphaGen 表达式（基础价量 + `Ref/Mean/Std/Delta` 的多窗口）预计算成数值特征列喂给官方 `SymbolicRegressor`，用官方内置 `pearson`（=IC）/ `spearman`（=RankIC）metric 驱动进化，训练完成后把表达式树翻译回 AlphaGen 前缀表达式入池。进化机制（初始化/锦标赛选择/交叉/变异/精英）100% 官方实现，代价是时序窗口在特征里预设（`feature_windows` 参数可调），不再由树动态选择。
 
@@ -459,7 +460,7 @@ PYTHONPATH=. python -m single_asset.train --data <数据.csv> \
 
 本轮在系统各扩展点上做了两组增强，全部守项目铁律（测试 + 前端覆盖 + 文档同步 + 参数前端真相源）。
 
-**（一）算子：36 个全部默认启用**
+**（一）算子：44 个全部默认启用**
 
 - 启用此前已实现但未默认启用的 6 个：`Sign / Pow / Skew / Kurt / Rank / CSRank`。
 - 新增 8 个（均带数值安全兜底，近零/负数不产生 NaN/inf）：
@@ -467,7 +468,8 @@ PYTHONPATH=. python -m single_asset.train --data <数据.csv> \
   - 二元 `Mod`（取模，rhs 近零置 0）；
   - 滚动 `ArgMax` / `ArgMin`（窗口内极值位置，刻画「距最高/最低点天数」）；
   - 双序列 `Beta`（CAPM `Cov/Var`，Var 近零置 0）。
-- 三处真相源逐项一致：`expression.Operators`、`config._DEFAULT_OPERATORS`/`OPERATORS`、`config_store.OPERATORS` 默认、`catalog.OPERATORS`（前端 Settings 的启用集合）。新算子可直接在表达式实验室/回测中用前缀表达式书写，如 `ArgMax($close,20)`、`Beta($close,$volume,20)`。
+- Alpha158 缺口再补 8 个**单输入滚动算子**（全部沿用 `RollingOperator(expr, window)`，不动 parser 类别）：`Slope`（价格对时间轴回归斜率，Alpha158 `BETA`）、`Rsquare`（时间回归 R²）、`Resi`（末日回归残差）、`Quantile20/Quantile80`（线性插值分位，对应 `QTLD/QTLU`）、`TSRank`（当前值窗口内分位，修正旧 `Rank` 方向相反的问题）、`IdxMax/IdxMin`（距极值天数 0..N-1，配 `/N` 得 Aroon 的 `IMAX/IMIN`）。
+- 三处真相源逐项一致：`expression.Operators`、`config._DEFAULT_OPERATORS`/`OPERATORS`、`config_store.OPERATORS` 默认、`catalog.OPERATORS`（前端 Settings 的启用集合）。新算子可直接在表达式实验室/回测中用前缀表达式书写，如 `ArgMax($close,20)`、`Beta($close,$volume,20)`、`TSRank($close,20)`。
 
 **（二）特征字段：11 个通道（OHLCV+VWAP + 4 派生字段 + `$tr`）**
 
@@ -514,6 +516,23 @@ ATR（Average True Range）天然横跨「特征」与「算子」两层：真�
 
 - 表达式实验室一键模板已加 `ATR-14` = `Mean($tr,14)`、`ATR-EMA-14` = `Ema($tr,14)`、`波动率调整动量` = `Div(Sub($close,Ref($close,20)),Mean($tr,20))`，全部由 `catalog.expression_presets` 驱动、前端自动渲染。
 - 说明：严格 Wilder ATR 用 RMA（α=1/N 递归），本项目 `Ema` 为 α=2/(N+1) 的有限窗口加权；用 `Mean/Ema(TR,N)` 近似 ATR 是因子挖掘的通行做法，属框架固有取舍，不影响可用性。
+
+### 10.4 Alpha158 全因子入库决策：算子 + 预设，而非新特征
+
+Alpha158 的 158 个因子要「每一个都能被表达式实验室 / RL / GP / LLM / 回测直接载入」。决策不是把 158 个因子做成特征，也不是做成 158 个原子算子，而是**拆成三层**：
+
+| 层 | 内容 | 理由 |
+|---|---|---|
+| **点级特征（Feature）** | 仍只有 11 个通道（OHLCV+VWAP+`$amount/$return/$turnover_rate/$adj_close/$tr`） | 窗口焊死在列里会违反第四铁律；`FeatureType` 从 11 膨胀到 169 会污染 action space |
+| **缺失原子算子（Operator）** | 只补 8 个：`Slope/Rsquare/Resi/Quantile20/Quantile80/TSRank/IdxMax/IdxMin` | 其余因子用现有 44 个算子即可精确拼出；不新增三元/四元类别，parser/类型栈零改动 |
+| **表达式预设（Preset）** | `alpha158_expressions()` 从官方模板派生 158 条可解析公式，注入 `catalog.expression_presets` | 前端零硬编码、自动渲染；每个因子都能一键载入做复评/回测/种子 |
+
+`KBAR`/`PRICE`/`ROLLING` 官方公式常量**保持原样**作为数值真相源；新增的 `*_ALPHAGEN_FORMULAS` 只是同一公式的前缀写法（把 infix `+,-,>` 改成 `Add/Sub/Greater`，把 `Slope/Quantile/IdxMax` 映射到新算子）。`tests/test_alpha158_expressions.py` 对 158 个因子逐一断言：表达式可解析、求值结果与 pandas 内核 `compute_alpha158()` **数值与 NaN 掩码完全一致**、`catalog` 预设齐全、`FeatureType` 未扩通道。
+
+配套细节：
+- `catalog.CONSTANTS` / `config.CONSTANTS` 新增 `0.0` 与 `1e-12`（Qlib `QIBL_EPS`），parser 同步支持科学计数法，保证 `+1e-12`、`Greater(...,0)` 能在表达式中精确书写。
+- `IdxMax/IdxMin` 返回**距极值的天数**（0..N-1，与 Qlib 一致），Aroon 由 `IdxMax/N` 得到；旧 `Rank` 方向与 Qlib 相反，Alpha158 统一用 `TSRank`。
+- 强基线 LGBM **仍走 pandas/numpy 快内核**，不改成表达式逐条求值；表达式版本负责可发现性、可组合性与一致性契约。
 
 ---
 
@@ -634,8 +653,8 @@ ATR（Average True Range）天然横跨「特征」与「算子」两层：真�
 
 | 层面 | 框架 | 运行命令 | 覆盖范围 |
 |---|---|---|---|
-| 后端 | pytest + FastAPI TestClient | `python -m pytest tests/ -q` | 262 项：数据校验全部边界（缺列/非数值/负价格/行数不足/恒定价/标的不足/面板稀疏/日期异常）+ 边界专项 23 项（inf/NaN/空数据/单行/大小写列名/零成交量/MIN_ROWS 与 RECOMMENDED_ROWS 精确阈值/横截面日期阈值/数据容器构造期抛错/404/日期越界回退/缺省参数）、官方 gplearn GP 引擎专项（表达式树翻译/非法输入拒绝/预计算特征/single+cross 端到端）、官方 openai SDK 专项（SDK 调用路径/base_url 归一化/响应解析/空响应拒绝）、性能优化等价性 4 项（坐标下降全局最优 + 向量化秩次与 scipy 逐元素一致）、RL 性能专项 12 项（线程数决策/幂等 + 动作掩码缓存正确性 + save_freq 保存频率）、Transformer 专项 11 项（padding 裁剪逐元素等价 + masked 池化忽略 padding + 两模式输出差异 + 工厂装配 pool_mode + 全 padding/满长边界）、求值缓存专项 7 项（开关数值一致 + 命中不重算 + clone 隔离 + 淘汰重算 + 单标的/横截面）、GP 滚动向量化 11 项（sliding_window_view 与逐行循环逐元素一致含 NaN）、Alpha158 向量化 6 项（5 个滚动算子等价 + 边界 + 158 因子完整）、白金迭代 config/backtest 7 项（config GET/POST/reset 三端点 + 未知键过滤 + monkeypatch 隔离写盘 + backtest 自定义表达式/成本参数/负净值不复现复数）、基线可见性 4 项（强基线 alpha158_lgbm_*.json 入池列表 + oos_ic 映射 + top_features 降级展示 + 去重）、任务生命周期 7 项（stop 竞态：SIGTERM 后保持 stopped 不被 rc 覆盖 + 进程已退出容错 + 正常完成仍 done；重启恢复：running/queued→interrupted + 终态保留 + 损坏文件跳过）、API 安全 5 项（generate 相对/绝对路径遍历净化 + n_days 上限 422 + 超限上传 413 且不落盘）、列名别名归一化、上传 400 拦截且不落盘、校验端点三模式、命令构建与参数真实消费、脚本 flag 接受度、算子扩展 24 项（6 启用+8 新增算子数值等价/近零边界 + 解析链路 + expression/config/catalog 三处一致）、新特征字段 16 项（5 字段 OHLCV 派生 + 真实列优先 + 别名归一化 + 单标的/横截面 11 通道 + 表达式求值 + catalog 一致 + TR 真实波幅数值等价/首行退化/横截面按标的分组不串数据/真实 tr 列优先 + ATR 由 Mean/Ema($tr,N) 组合可解析可求值 + catalog ATR 模板）、日志增强 14 项（结构化日志 format/parse 互逆 + RAW 兜底 + StageTracer + 回测 logs/trace 端点 + 日志下载路径安全）、同花顺 fuyao 取数 22 项（信封 code!=0 业务错误/无 key 不发请求/key 只在 header 不进 URL/字段映射 date_ms→date+turnover→amount+真实vwap/停牌空值行丢弃/vwap 退化典型价/日期 UTC+8/无效周期复权/日期先后/key 仅前端传入且 env 无效/env 引用源码级守护/掩码不泄露完整 key/search 缺 key 422+POST body/search+fetch 缺 key 422/fetch 落盘+校验+parquet+路径穿越净化+上游错误 400）、4 算法范围与双口径契约 |
-| 前端 | vitest + jsdom + testing-library | `cd web/frontend && pnpm test` | 42 项：API 校验报告结构化错误解析（含上传被拒 report 透传、detail 为纯字符串、非 JSON body、report=null、业务失败 ok:false）、validateData 路径编码、校验报告卡片对非法/合格数据的展示与展开、ModeBlock 单口径边界（无问题/stats 缺失/未知 recommend/超多统计项截断为 8）、日志增强 7 项（5 级别着色映射 + LogViewer 结构化/原始回退/空日志 + BacktestTrace 阶段耗时与中间量展示）、fuyao 12 项（key 前端本地维护含掩码/未配置提示/短 key 掩码/sensitive 用 password/catalog 参数渲染/标的检索回写 thscode/缺 key 本地拦截/拉取成功回调/业务与网络失败展示 + api 封装 2 项：search POST body key 不进 URL/fetch 提交含 key）、catalog 契约 1 项（$tr 特征与 ATR 模板由 catalog 动态透传，前端零硬编码渲染） |
+| 后端 | pytest + FastAPI TestClient | `python -m pytest tests/ -q` | 272 项：数据校验全部边界（缺列/非数值/负价格/行数不足/恒定价/标的不足/面板稀疏/日期异常）+ 边界专项 23 项（inf/NaN/空数据/单行/大小写列名/零成交量/MIN_ROWS 与 RECOMMENDED_ROWS 精确阈值/横截面日期阈值/数据容器构造期抛错/404/日期越界回退/缺省参数）、官方 gplearn GP 引擎专项（表达式树翻译/非法输入拒绝/预计算特征/single+cross 端到端）、官方 openai SDK 专项（SDK 调用路径/base_url 归一化/响应解析/空响应拒绝）、性能优化等价性 4 项（坐标下降全局最优 + 向量化秩次与 scipy 逐元素一致）、RL 性能专项 12 项（线程数决策/幂等 + 动作掩码缓存正确性 + save_freq 保存频率）、Transformer 专项 11 项（padding 裁剪逐元素等价 + masked 池化忽略 padding + 两模式输出差异 + 工厂装配 pool_mode + 全 padding/满长边界）、求值缓存专项 7 项（开关数值一致 + 命中不重算 + clone 隔离 + 淘汰重算 + 单标的/横截面）、GP 滚动向量化 11 项（sliding_window_view 与逐行循环逐元素一致含 NaN）、Alpha158 向量化 6 项（5 个滚动算子等价 + 边界 + 158 因子完整）、白金迭代 config/backtest 7 项（config GET/POST/reset 三端点 + 未知键过滤 + monkeypatch 隔离写盘 + backtest 自定义表达式/成本参数/负净值不复现复数）、基线可见性 4 项（强基线 alpha158_lgbm_*.json 入池列表 + oos_ic 映射 + top_features 降级展示 + 去重）、任务生命周期 7 项（stop 竞态：SIGTERM 后保持 stopped 不被 rc 覆盖 + 进程已退出容错 + 正常完成仍 done；重启恢复：running/queued→interrupted + 终态保留 + 损坏文件跳过）、API 安全 5 项（generate 相对/绝对路径遍历净化 + n_days 上限 422 + 超限上传 413 且不落盘）、列名别名归一化、上传 400 拦截且不落盘、校验端点三模式、命令构建与参数真实消费、脚本 flag 接受度、算子扩展 24 项（6 启用+8 新增算子数值等价/近零边界 + 解析链路 + expression/config/catalog 三处一致）、新特征字段 16 项（5 字段 OHLCV 派生 + 真实列优先 + 别名归一化 + 单标的/横截面 11 通道 + 表达式求值 + catalog 一致 + TR 真实波幅数值等价/首行退化/横截面按标的分组不串数据/真实 tr 列优先 + ATR 由 Mean/Ema($tr,N) 组合可解析可求值 + catalog ATR 模板）、日志增强 14 项（结构化日志 format/parse 互逆 + RAW 兜底 + StageTracer + 回测 logs/trace 端点 + 日志下载路径安全）、同花顺 fuyao 取数 22 项（信封 code!=0 业务错误/无 key 不发请求/key 只在 header 不进 URL/字段映射 date_ms→date+turnover→amount+真实vwap/停牌空值行丢弃/vwap 退化典型价/日期 UTC+8/无效周期复权/日期先后/key 仅前端传入且 env 无效/env 引用源码级守护/掩码不泄露完整 key/search 缺 key 422+POST body/search+fetch 缺 key 422/fetch 落盘+校验+parquet+路径穿越净化+上游错误 400）、4 算法范围与双口径契约、Alpha158 全因子表达式 10 项（158 名齐全 + 全部可解析 + 与 pandas 内核逐因子数值/NaN 掩码一致 + 前端预设齐全 + FeatureType 未扩 + 8 新算子语义与三处一致） |
+| 前端 | vitest + jsdom + testing-library | `cd web/frontend && pnpm test` | 43 项：API 校验报告结构化错误解析（含上传被拒 report 透传、detail 为纯字符串、非 JSON body、report=null、业务失败 ok:false）、validateData 路径编码、校验报告卡片对非法/合格数据的展示与展开、ModeBlock 单口径边界（无问题/stats 缺失/未知 recommend/超多统计项截断为 8）、日志增强 7 项（5 级别着色映射 + LogViewer 结构化/原始回退/空日志 + BacktestTrace 阶段耗时与中间量展示）、fuyao 12 项（key 前端本地维护含掩码/未配置提示/短 key 掩码/sensitive 用 password/catalog 参数渲染/标的检索回写 thscode/缺 key 本地拦截/拉取成功回调/业务与网络失败展示 + api 封装 2 项：search POST body key 不进 URL/fetch 提交含 key）、catalog 契约 2 项（$tr 特征与 ATR 模板 + 158 条 Alpha158 预设均由 catalog 动态透传，前端零硬编码渲染） |
 
 **关键守护点**：
 
@@ -643,6 +662,7 @@ ATR（Average True Range）天然横跨「特征」与「算子」两层：真�
 - **边界排查实战成果**：边界专项测试曾捕获一个真实缺陷——单个 `inf`（无穷大）值会被 `np.isfinite` 从有效行静默剔除，而 `_check_numeric` 只统计 `isna` 未统计 `isinf`，导致含 `inf` 的数据仍被判为可用。已修复：`_check_numeric` 新增 `non_finite_cells` 统计并对 `inf` 报错，与 `NaN` 处理对齐。这正是"边界条件排查"的价值——普通用例发现不了、却会在真实脏数据上中招的问题被自动化拦在入口。
 - **参数不悬空**：`tests/test_command_build.py` + `tests/test_coverage_contract.py` 断言 `catalog.py` 暴露的每个参数都被 `_build_command` 读取、生成的每个 `--flag` 都被目标脚本 argparse 接受、每种参数类型前端都能渲染。
 - **前后端契约**：`tests/test_coverage_contract.py` 断言后端每个 `/api` 端点前端都有封装、后端无孤儿调用、`catalog` 每个顶层字段前端类型都有声明、算法集合恰为 4 种（DSO/HARLA/独立 Alpha158 不得复活）、全部算法双口径元数据一致。
+- **Alpha158 表达式契约**：`tests/test_alpha158_expressions.py` 断言 158 条官方因子表达式全部可解析、与 pandas 内核逐因子数值及 NaN 掩码一致、前端预设齐全且 `FeatureType` 没有因 Alpha158 增项而扩通道。
 
 `pytest.ini` 已隔离本环境中损坏的第三方 pytest 插件，`python -m pytest tests/ -q` 开箱即用。
 

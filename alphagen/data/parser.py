@@ -4,8 +4,11 @@ from .expression import *
 from ..utils.misc import find_last_if
 
 
-_PATTERN = re.compile(r'([+-]?[\d.]+|\W|\w+)')
-_NUMERIC = re.compile(r'[+-]?[\d.]+')
+# 支持科学计数法（Alpha158 公式里的 1e-12 需要原样解析）；
+#  exponent 必须紧跟在数字后，避免把 "20d" 误吞成 token。
+_NUMBER = r'[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?'
+_PATTERN = re.compile(rf'({_NUMBER}|\W|\w+)')
+_NUMERIC = re.compile(_NUMBER)
 _StackItem = Union[List[Type[Operator]], Expression]
 _OpMap = Dict[str, List[Type[Operator]]]
 _DTLike = Union[float, Constant, DeltaTime]

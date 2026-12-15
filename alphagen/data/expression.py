@@ -534,6 +534,115 @@ class Beta(PairRollingOperator):
         return torch.where(almost_zero, torch.zeros_like(ncov), ncov / safe)
 
 
+# ---------------------------------------------------------------------------
+# Alpha158 所需、现有 36 算子无法精确表达的原子算子。
+# 全部沿用 RollingOperator(expr, window)，不新增三元/四元类别。
+# 数值语义与 single_asset/alpha158.py 中已向量化的 pandas/numpy 实现逐项对齐，
+# 并由 tests/test_alpha158_expressions.py 做契约守护。
+# ---------------------------------------------------------------------------
+_ALPHA158_EPS = 1e-12  # 与 Qlib Alpha158 的 QIBL_EPS 一致（数值保护，非用户参数）
+
+
+def _centered_time(window: int, dtype, device) -> Tensor:
+    """滚动窗口的隐式时间轴 t=0..window-1，中心化后用于回归类算子。"""
+    t = torch.arange(window, dtype=dtype, device=device)
+    return t - t.mean()
+
+
+class Slope(RollingOperator):
+    """Alpha158 BETA：过去 N 日价格对时间轴回归的斜率（不是 CAPM Beta）。"""
+    def _apply(self, operand: Tensor) -> Tensor:
+        d = operand.shape[-1]
+        tc = _centered_time(d, operand.dtype, operand.device)
+        denom = (tc ** 2).sum()
+        ok = torch.isfinite(operand).all(dim=-1)
+        centered = operand - operand.mean(dim=-1, keepdim=True)
+        slope = (tc * centered).sum(dim=-1) / denom
+        return torch.where(ok, slope, torch.full_like(slope, float("nan")))
+
+
+class Rsquare(RollingOperator):
+    """Alpha158 RSQR：过去 N 日价格对时间轴线性回归的 R²。"""
+    def _apply(self, operand: Tensor) -> Tensor:
+        d = operand.shape[-1]
+        tc = _centered_time(d, operand.dtype, operand.device)
+        sst_t = (tc ** 2).sum()
+        ok = torch.isfinite(operand).all(dim=-1)
+        wc = operand - operand.mean(dim=-1, keepdim=True)
+        sst = (wc ** 2).sum(dim=-1)
+        cov = (tc * wc).sum(dim=-1)
+        r2 = (cov * cov) / (sst * sst_t)
+        ok = ok & (sst >= _ALPHA158_EPS) & (sst_t >= _ALPHA158_EPS)
+        return torch.where(ok, r2, torch.full_like(r2, float("nan")))
+
+
+class Resi(RollingOperator):
+    """Alpha158 RESI：最后一日实际值减时间回归拟合值。"""
+    def _apply(self, operand: Tensor) -> Tensor:
+        d = operand.shape[-1]
+        t = torch.arange(d, dtype=operand.dtype, device=operand.device)
+        tc = t - t.mean()
+        denom = (tc ** 2).sum()
+        ok = torch.isfinite(operand).all(dim=-1)
+        centered = operand - operand.mean(dim=-1, keepdim=True)
+        slope = (tc * centered).sum(dim=-1) / denom
+        intercept = operand.mean(dim=-1) - slope * t.mean()
+        resi = operand[..., -1] - (intercept + slope * t[-1])
+        return torch.where(ok, resi, torch.full_like(resi, float("nan")))
+
+
+class Quantile20(RollingOperator):
+    """Alpha158 QTLD：窗口内 20% 分位数（线性插值），分位等级由算子名固定。"""
+    _q = 0.2
+
+    def _apply(self, operand: Tensor) -> Tensor:
+        q = torch.quantile(operand, self._q, dim=-1, interpolation="linear")
+        ok = torch.isfinite(operand).all(dim=-1)
+        return torch.where(ok, q, torch.full_like(q, float("nan")))
+
+
+class Quantile80(RollingOperator):
+    """Alpha158 QTLU：窗口内 80% 分位数（线性插值），分位等级由算子名固定。"""
+    _q = 0.8
+
+    def _apply(self, operand: Tensor) -> Tensor:
+        q = torch.quantile(operand, self._q, dim=-1, interpolation="linear")
+        ok = torch.isfinite(operand).all(dim=-1)
+        return torch.where(ok, q, torch.full_like(q, float("nan")))
+
+
+class TSRank(RollingOperator):
+    """Alpha158 RANK：当前值在窗口内的分位排名（越大越高）。
+
+    注意：旧的 ``Rank`` 方向与 Qlib 相反（最小值接近 1），不能用于 Alpha158；
+    本算子按 Qlib 语义实现为 ``(window <= last).sum() / N``。
+    """
+    def _apply(self, operand: Tensor) -> Tensor:
+        d = operand.shape[-1]
+        last = operand[..., -1:]
+        ranked = (operand <= last).sum(dim=-1).to(operand.dtype) / d
+        ok = torch.isfinite(last.squeeze(-1))
+        return torch.where(ok, ranked, torch.full_like(ranked, float("nan")))
+
+
+class IdxMax(RollingOperator):
+    """Qlib IdxMax：距窗口最高点的天数（0..N-1）；Aroon 由 ``IdxMax/N`` 得到。"""
+    def _apply(self, operand: Tensor) -> Tensor:
+        d = operand.shape[-1]
+        idx = (d - 1 - operand.argmax(dim=-1)).to(operand.dtype)
+        ok = torch.isfinite(operand).all(dim=-1)
+        return torch.where(ok, idx, torch.full_like(idx, float("nan")))
+
+
+class IdxMin(RollingOperator):
+    """Qlib IdxMin：距窗口最低点的天数（0..N-1）；Aroon 由 ``IdxMin/N`` 得到。"""
+    def _apply(self, operand: Tensor) -> Tensor:
+        d = operand.shape[-1]
+        idx = (d - 1 - operand.argmin(dim=-1)).to(operand.dtype)
+        ok = torch.isfinite(operand).all(dim=-1)
+        return torch.where(ok, idx, torch.full_like(idx, float("nan")))
+
+
 Operators: List[Type[Operator]] = [
     # Unary
     Abs, Sign, Log, Sqrt, Inverse, Sin, Cos, CSRank,
@@ -544,4 +653,6 @@ Operators: List[Type[Operator]] = [
     Med, Mad, Rank, ArgMax, ArgMin, Delta, WMA, EMA,
     # Pair rolling
     Cov, Corr, Beta,
+    # Alpha158 缺口：单输入滚动（隐式时间轴/分位/排名/极值位置）
+    Slope, Rsquare, Resi, Quantile20, Quantile80, TSRank, IdxMax, IdxMin,
 ]

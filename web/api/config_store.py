@@ -31,7 +31,7 @@ SCHEMA: Dict[str, Dict[str, Any]] = {
         "env": "AG_DELTA_TIMES", "desc": "可选时间窗集合（直接影响动作空间维度，重启训练生效）。",
     },
     "CONSTANTS": {
-        "type": "float_list", "default": [-30.0, -10.0, -5.0, -2.0, -1.0, -0.5, -0.01, 0.01, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0],
+        "type": "float_list", "default": [-30.0, -10.0, -5.0, -2.0, -1.0, -0.5, 0.0, 1e-12, 0.01, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0],
         "env": "AG_CONSTANTS", "desc": "表达式可选常数集合（逗号分隔，重启训练生效）。",
     },
     "REWARD_PER_STEP": {
@@ -40,15 +40,17 @@ SCHEMA: Dict[str, Dict[str, Any]] = {
     },
     "OPERATORS": {
         "type": "str_list",
-        # 全集 36 个算子全部默认启用：原 6 个已实现的(Sign/Pow/Skew/Kurt/Rank/CSRank)
-        # + 本轮新增 8 个(Sqrt/Inverse/Sin/Cos/Mod/ArgMax/ArgMin/Beta)。
+        # 全集 44 个算子全部默认启用：原 36 个
+        # + Alpha158 缺口 8 个(Slope/Rsquare/Resi/Quantile20/Quantile80/TSRank/IdxMax/IdxMin)。
         # 顺序与 config._DEFAULT_OPERATORS / expression.Operators 一致。
         "default": ["Abs", "Sign", "Log", "Sqrt", "Inverse", "Sin", "Cos", "CSRank",
                     "Add", "Sub", "Mul", "Div", "Pow", "Mod", "Greater", "Less",
                     "Ref", "Mean", "Sum", "Std", "Var", "Skew", "Kurt", "Max", "Min",
                     "Med", "Mad", "Rank", "ArgMax", "ArgMin", "Delta", "WMA", "EMA",
-                    "Cov", "Corr", "Beta"],
-        "env": "AG_OPERATORS", "desc": "启用算子集合（影响动作空间，重启训练生效）。全集36个默认全开。",
+                    "Cov", "Corr", "Beta",
+                    "Slope", "Rsquare", "Resi", "Quantile20", "Quantile80",
+                    "TSRank", "IdxMax", "IdxMin"],
+        "env": "AG_OPERATORS", "desc": "启用算子集合（影响动作空间，重启训练生效）。全集44个默认全开（含 Alpha158 缺口算子）。",
     },
 }
 

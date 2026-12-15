@@ -57,6 +57,8 @@ _DEFAULT_OPERATORS: List[Type[Operator]] = [
     Max, Min, Med, Mad, Rank, ArgMax, ArgMin, Delta, WMA, EMA,
     # Pair rolling（本轮新增 Beta）
     Cov, Corr, Beta,
+    # Alpha158 缺口：单输入滚动（隐式时间轴/分位/排名/极值位置）
+    Slope, Rsquare, Resi, Quantile20, Quantile80, TSRank, IdxMax, IdxMin,
 ]
 # 算子名 -> 类 的映射，用于按环境变量 AG_OPERATORS 构造算子集合
 # 与 expression.Operators 全集保持逐项一致，保证前端可勾选任一算子。
@@ -66,6 +68,7 @@ _OPERATOR_BY_NAME = {cls.__name__: cls for cls in [
     Ref, Mean, Sum, Std, Var, Skew, Kurt, Max, Min, Med, Mad, Rank,
     ArgMax, ArgMin, Delta, WMA, EMA,
     Cov, Corr, Beta,
+    Slope, Rsquare, Resi, Quantile20, Quantile80, TSRank, IdxMax, IdxMin,
 ]}
 
 
@@ -84,7 +87,7 @@ DELTA_TIMES = _get_int_list("AG_DELTA_TIMES", [1, 5, 10, 20, 40])
 
 CONSTANTS = _get_float_list(
     "AG_CONSTANTS",
-    [-30., -10., -5., -2., -1., -0.5, -0.01, 0.01, 0.5, 1., 2., 5., 10., 30.],
+    [-30., -10., -5., -2., -1., -0.5, 0.0, 1e-12, 0.01, 0.5, 1., 2., 5., 10., 30.],
 )
 
 REWARD_PER_STEP = _get_float("AG_REWARD_PER_STEP", 0.)

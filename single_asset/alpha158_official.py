@@ -97,3 +97,95 @@ def expand_rolling_formulas(windows: list[int] | None = None) -> dict[str, str]:
         for key, tmpl in ROLLING_TEMPLATES.items():
             out[f"{key}{d}"] = tmpl.format(d=d)
     return out
+
+
+# ---------------------------------------------------------------------------
+# AlphaGen 可解析表达式（与上面的 Qlib 官方表达式一一对应）
+# ---------------------------------------------------------------------------
+# 官方表达式里的 `Slope/Quantile/IdxMax/IdxMin/Rank` 与 infix `+,-,>` 无法被
+# AlphaGen 的前缀 DSL 直接解析，因此这里给出「语义等价的前缀写法」。
+# 官方公式常量仍保持原样作为数值真相源；本映射只服务于表达式实验室、
+# RL/GP/LLM 搜索空间和回测，不替换 pandas 计算内核。
+KBAR_ALPHAGEN_FORMULAS: dict[str, str] = {
+    "KMID": "Div(Sub($close,$open),$open)",
+    "KLEN": "Div(Sub($high,$low),$open)",
+    "KMID2": "Div(Sub($close,$open),Add(Sub($high,$low),1e-12))",
+    "KUP": "Div(Sub($high,Greater($open,$close)),$open)",
+    "KUP2": "Div(Sub($high,Greater($open,$close)),Add(Sub($high,$low),1e-12))",
+    "KLOW": "Div(Sub(Less($open,$close),$low),$open)",
+    "KLOW2": "Div(Sub(Less($open,$close),$low),Add(Sub($high,$low),1e-12))",
+    "KSFT": "Div(Sub(Sub(Mul(2,$close),$high),$low),$open)",
+    "KSFT2": "Div(Sub(Sub(Mul(2,$close),$high),$low),Add(Sub($high,$low),1e-12))",
+}
+
+PRICE_ALPHAGEN_FORMULAS: dict[str, str] = {
+    "OPEN0": "Div($open,$close)",
+    "HIGH0": "Div($high,$close)",
+    "LOW0": "Div($low,$close)",
+    "VWAP0": "Div($vwap,$close)",
+}
+
+# 复用子表达式，保证 29 个模板与官方定义逐项对齐（而非另写一套近似公式）。
+_up = "Sub($close,Ref($close,1))"
+_dn = "Sub(Ref($close,1),$close)"
+_abs_d = f"Abs({_up})"
+_gain = f"Greater({_up},0)"
+_loss = f"Greater({_dn},0)"
+_up_bool = f"Greater(Sign({_up}),0)"
+_dn_bool = f"Greater(Sign({_dn}),0)"
+_vup = "Sub($volume,Ref($volume,1))"
+_vdn = "Sub(Ref($volume,1),$volume)"
+_vabs = f"Abs({_vup})"
+_vgain = f"Greater({_vup},0)"
+_vloss = f"Greater({_vdn},0)"
+_logv = "Log(Add($volume,1))"
+_ret = "Div($close,Ref($close,1))"
+_vchg = "Log(Add(Div($volume,Ref($volume,1)),1))"
+_wv = f"Mul(Abs(Sub({_ret},1)),$volume)"
+
+ROLLING_ALPHAGEN_TEMPLATES: dict[str, str] = {
+    "ROC": "Div(Ref($close,{d}),$close)",
+    "MA": "Div(Mean($close,{d}),$close)",
+    "STD": "Div(Std($close,{d}),$close)",
+    "BETA": "Div(Slope($close,{d}),$close)",
+    "RSQR": "Rsquare($close,{d})",
+    "RESI": "Div(Resi($close,{d}),$close)",
+    "MAX": "Div(Max($high,{d}),$close)",
+    "MIN": "Div(Min($low,{d}),$close)",
+    "QTLU": "Div(Quantile80($close,{d}),$close)",
+    "QTLD": "Div(Quantile20($close,{d}),$close)",
+    "RANK": "TSRank($close,{d})",
+    "RSV": "Div(Sub($close,Min($low,{d})),Add(Sub(Max($high,{d}),Min($low,{d})),1e-12))",
+    "IMAX": "Div(IdxMax($high,{d}),{d})",
+    "IMIN": "Div(IdxMin($low,{d}),{d})",
+    "IMXD": "Div(Sub(IdxMax($high,{d}),IdxMin($low,{d})),{d})",
+    "CORR": f"Corr($close,{_logv},{{d}})",
+    "CORD": f"Corr({_ret},{_vchg},{{d}})",
+    "CNTP": f"Mean({_up_bool},{{d}})",
+    "CNTN": f"Mean({_dn_bool},{{d}})",
+    "CNTD": f"Sub(Mean({_up_bool},{{d}}),Mean({_dn_bool},{{d}}))",
+    "SUMP": f"Div(Sum({_gain},{{d}}),Add(Sum({_abs_d},{{d}}),1e-12))",
+    "SUMN": f"Div(Sum({_loss},{{d}}),Add(Sum({_abs_d},{{d}}),1e-12))",
+    "SUMD": f"Div(Sub(Sum({_gain},{{d}}),Sum({_loss},{{d}})),Add(Sum({_abs_d},{{d}}),1e-12))",
+    "VMA": "Div(Mean($volume,{d}),Add($volume,1e-12))",
+    "VSTD": "Div(Std($volume,{d}),Add($volume,1e-12))",
+    "WVMA": f"Div(Std({_wv},{{d}}),Add(Mean({_wv},{{d}}),1e-12))",
+    "VSUMP": f"Div(Sum({_vgain},{{d}}),Add(Sum({_vabs},{{d}}),1e-12))",
+    "VSUMN": f"Div(Sum({_vloss},{{d}}),Add(Sum({_vabs},{{d}}),1e-12))",
+    "VSUMD": f"Div(Sub(Sum({_vgain},{{d}}),Sum({_vloss},{{d}})),Add(Sum({_vabs},{{d}}),1e-12))",
+}
+
+
+def alpha158_expressions(windows: list[int] | None = None) -> dict[str, str]:
+    """展开 158 个 Alpha158 因子为 AlphaGen 前缀表达式。
+
+    因子名与 ``official_factor_names()`` 完全一致；`{d}` 由传入窗口填充。
+    这是「每个因子都可被表达式实验室 / RL / GP / LLM / 回测直接载入」的真相源。
+    """
+    ws = list(windows) if windows else QLIB_WINDOWS
+    out = dict(KBAR_ALPHAGEN_FORMULAS)
+    out.update(PRICE_ALPHAGEN_FORMULAS)
+    for d in ws:
+        for key, tmpl in ROLLING_ALPHAGEN_TEMPLATES.items():
+            out[f"{key}{d}"] = tmpl.format(d=d)
+    return out
