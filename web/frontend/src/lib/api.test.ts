@@ -194,6 +194,22 @@ describe('catalog 契约：$tr 特征与 ATR 预设（前端动态渲染的真�
     expect(d.expression_presets.some((p: any) => p.expr === 'Mean($tr,14)')).toBe(true)
   })
 
+  it('catalog 方法含 mining/baseline 分类与 naive 基线，前端零硬编码透传', async () => {
+    const methods = [
+      { key: 'single_asset_rl', category: 'mining', name: 'RL' },
+      { key: 'gp', category: 'mining', name: 'GP' },
+      { key: 'llm_only', category: 'mining', name: 'LLM' },
+      { key: 'alpha158_lgbm', category: 'baseline', name: 'Alpha158+LGBM' },
+      { key: 'naive', category: 'baseline', name: '买入持有' },
+    ]
+    const fetchSpy = vi.fn().mockResolvedValue(resp({ methods }))
+    vi.stubGlobal('fetch', fetchSpy)
+    const d = await api.catalog()
+    expect(d.methods.filter((m: any) => m.category === 'mining')).toHaveLength(3)
+    expect(d.methods.filter((m: any) => m.category === 'baseline')).toHaveLength(2)
+    expect(d.methods.some((m: any) => m.key === 'naive' && m.category === 'baseline')).toBe(true)
+  })
+
   it('catalog 原样透传 158 条 Alpha158 预设，前端无需硬编码', async () => {
     const presets = Array.from({ length: 158 }, (_, i) => ({
       name: `Alpha158 · F${i}`,

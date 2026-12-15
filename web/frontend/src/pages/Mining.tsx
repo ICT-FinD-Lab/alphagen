@@ -113,25 +113,50 @@ export default function Mining() {
       <div className="space-y-4 lg:col-span-7">
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">选择挖掘方法</CardTitle>
-            <CardDescription>全部 4 种算法均支持单标的 + 横截面双口径挖掘（CSV/Parquet，无需 Qlib）</CardDescription>
+            <CardTitle className="text-base">选择方法</CardTitle>
+            <CardDescription>
+              共 5 种方法，明确分两类：<b>挖掘方法</b>自动产出新因子表达式；<b>基线方法</b>仅供对照、不挖新因子。
+              全部支持单标的 + 横截面双口径（CSV/Parquet，无需 Qlib）。
+            </CardDescription>
           </CardHeader>
           <CardContent>
-            <Tabs value={methodKey} onValueChange={selectMethod}>
-              <TabsList className="grid h-auto w-full grid-cols-2 gap-1 sm:grid-cols-3">
-                {catalog?.methods.map((m) => (
-                  <TabsTrigger key={m.key} value={m.key} className="justify-start gap-2 py-2">
-                    <span className="h-2 w-2 rounded-full" style={{ background: m.color }} />
-                    <span className="truncate">{m.name}</span>
-                  </TabsTrigger>
-                ))}
-              </TabsList>
-            </Tabs>
+            {(["mining", "baseline"] as const).map((cat) => {
+              const group = catalog?.methods.filter((m) => m.category === cat) ?? []
+              if (!group.length) return null
+              const isMining = cat === "mining"
+              return (
+                <div key={cat} className={isMining ? "" : "mt-4"}>
+                  <div className="mb-2 flex flex-wrap items-center gap-2">
+                    <Badge variant={isMining ? "info" : "secondary"} className="text-[10px]">
+                      {isMining ? "挖掘方法" : "基线方法"}
+                    </Badge>
+                    <span className="text-[11px] text-muted-foreground">
+                      {isMining
+                        ? "自动搜索新因子表达式，是平台的主体能力"
+                        : "固定/朴素对照，不产生新因子；用于判断挖掘是否真的更有效"}
+                    </span>
+                  </div>
+                  <Tabs value={methodKey} onValueChange={selectMethod}>
+                    <TabsList className="grid h-auto w-full grid-cols-2 gap-1 sm:grid-cols-3">
+                      {group.map((m) => (
+                        <TabsTrigger key={m.key} value={m.key} className="justify-start gap-2 py-2">
+                          <span className="h-2 w-2 rounded-full" style={{ background: m.color }} />
+                          <span className="truncate">{m.name}</span>
+                        </TabsTrigger>
+                      ))}
+                    </TabsList>
+                  </Tabs>
+                </div>
+              )
+            })}
             {method && (
               <div className="mt-4 flex gap-2 rounded-lg border bg-muted/30 p-3">
                 <Info className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
                 <div className="text-xs leading-relaxed text-muted-foreground">
-                  {method.desc}
+                  <Badge variant={method.category === "baseline" ? "secondary" : "info"} className="mb-1 text-[10px]">
+                    {method.category === "baseline" ? "基线 · 不挖新因子" : "挖掘 · 产出新表达式"}
+                  </Badge>
+                  <span className="block">{method.desc}</span>
                   <span className="mt-1 block font-mono text-[10px]">入口: {method.entry}</span>
                 </div>
               </div>

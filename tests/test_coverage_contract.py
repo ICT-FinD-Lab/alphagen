@@ -106,15 +106,35 @@ def test_every_method_param_consumed_by_command():
             )
 
 
-def test_method_set_is_exactly_four():
-    """守护平台范围：只保留 RL / GP / LLM / Alpha158+LightGBM 四种算法。
+def test_method_set_is_three_mining_plus_two_baselines():
+    """守护平台范围：3 种挖掘方法 + 2 种基线方法，且分类标注正确。
 
+    挖掘(R L / GP / LLM)产出新表达式；基线(Alpha158+LGBM / Naive 买入持有)只做对照。
     DSO、HARLA、独立 Alpha158 基线已按需求移除，不得复活。
     """
-    keys = {m["key"] for m in CATALOG["methods"]}
-    assert keys == {"single_asset_rl", "gp", "llm_only", "alpha158_lgbm"}, keys
+    methods = {m["key"]: m for m in CATALOG["methods"]}
+    assert set(methods) == {
+        "single_asset_rl", "gp", "llm_only", "alpha158_lgbm", "naive"
+    }, set(methods)
+    mining = {k for k, m in methods.items() if m.get("category") == "mining"}
+    baseline = {k for k, m in methods.items() if m.get("category") == "baseline"}
+    assert mining == {"single_asset_rl", "gp", "llm_only"}, mining
+    assert baseline == {"alpha158_lgbm", "naive"}, baseline
     for removed in ("dso", "rl_harla", "alpha158", "harla"):
-        assert removed not in keys, f"已移除的方法 {removed} 复活了"
+        assert removed not in methods, f"已移除的方法 {removed} 复活了"
+
+
+def test_compare_items_cover_both_categories_with_naive_baseline():
+    """方法对比页必须同时展示两类方法，且 Naive 明确标为基线、IC 恒为 0。"""
+    from web.api.main import methods_compare
+
+    items = methods_compare()["items"]
+    cats = {i.get("category") for i in items}
+    assert cats == {"mining", "baseline"}, cats
+    naive = next((i for i in items if i["tag"] == "naive"), None)
+    assert naive is not None, "方法对比页缺少 Naive 买入持有基线"
+    assert naive["is_baseline"] is True
+    assert naive["ic"] == 0.0 and naive["rank_ic"] == 0.0
 
 
 def test_all_methods_declare_dual_mode():

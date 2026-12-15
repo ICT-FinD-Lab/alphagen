@@ -11,8 +11,12 @@
   - single_asset/all_methods.py       (GP / LLM 参数；GP 走官方 gplearn)
   - single_asset/gp_gplearn.py        (官方 gplearn 引擎参数)
   - single_asset/alpha158_lgbm.py     (Alpha158+LightGBM 强基线参数)
+  - single_asset/naive_baseline.py    (买入持有 Naive 基线参数)
 
-本项目仅保留 4 种挖掘算法：RL / GP / LLM / Alpha158+LightGBM，均支持 single/cross 双口径。
+本项目共 5 种方法，明确分两类（均支持 single/cross 双口径）：
+  - 挖掘方法 mining（产出新因子表达式，3 种）：RL / GP / LLM
+  - 基线方法 baseline（对照用，不挖掘新因子，2 种）：Alpha158+LightGBM / Naive 买入持有
+基线是"要超越的目标"，不是代码意义上的基类；Naive 是最朴素的"买入后不动"参照。
 """
 from typing import Any, Dict, List
 
@@ -268,6 +272,7 @@ METHODS: List[Dict[str, Any]] = [
         "key": "single_asset_rl",
         "name": "强化学习 RL (推荐)",
         "tag": "single_asset",
+        "category": "mining",
         "color": "#2563eb",
         "desc": "MaskablePPO 交互式构造因子，支持换脑子(LSTM/Transformer/Decoder)。Transformer/Decoder 已做 padding 裁剪+masked 池化专项提速。single=单标的时序IC；cross=long 面板横截面IC。无需 Qlib。",
         "entry": "single_asset.train.run",
@@ -286,6 +291,7 @@ METHODS: List[Dict[str, Any]] = [
         "key": "llm_only",
         "name": "纯 LLM 迭代",
         "tag": "llm",
+        "category": "mining",
         "color": "#0891b2",
         "desc": "靠 LLM 迭代生成/改写因子。配置 API 走真实大模型，不配置则用内置启发式提案器(无需外网)。single=单标的时序IC；cross=横截面IC。",
         "entry": "single_asset.all_methods --method llm",
@@ -298,6 +304,7 @@ METHODS: List[Dict[str, Any]] = [
         "key": "gp",
         "name": "遗传规划 GP (官方 gplearn)",
         "tag": "gp",
+        "category": "mining",
         "color": "#ea580c",
         "desc": "用官方 gplearn SymbolicRegressor 做符号回归搜索：预计算时序特征列→官方进化(pearson=IC/spearman=RankIC)→表达式树翻译回 AlphaGen 因子入池。single=单标的时序IC；cross=横截面IC。不再使用自研 GP 循环。",
         "entry": "single_asset.all_methods --method gp",
@@ -319,6 +326,7 @@ METHODS: List[Dict[str, Any]] = [
         "key": "alpha158_lgbm",
         "name": "Alpha158 + LightGBM 基线",
         "tag": "alpha158_lgbm",
+        "category": "baseline",
         "color": "#c2410c",
         "desc": "★ 强监督学习基线：用 Alpha158 的 158 个因子作特征训练 LightGBM 预测未来收益，样本外 IC 可直接与因子挖掘对比——用来检验『挖出的因子能否超过机器学习的手工因子基线』。single=时序口径，cross=横截面口径。",
         "entry": "single_asset.alpha158_lgbm",
@@ -348,6 +356,28 @@ METHODS: List[Dict[str, Any]] = [
             {"key": "reg_lambda", "label": "L2 正则", "type": "float", "default": 0.0, "min": 0.0, "max": 100.0, "step": 0.5, "desc": "权重 L2 正则系数"},
             {"key": "reg_alpha", "label": "L1 正则", "type": "float", "default": 0.0, "min": 0.0, "max": 100.0, "step": 0.5, "desc": "权重 L1 正则系数"},
             {"key": "random_state", "label": "随机种子", "type": "int", "default": 0, "min": 0, "max": 99999, "step": 1, "desc": "固定随机性便于复现"},
+            {"key": "save_dir", "label": "输出目录", "type": "str", "default": "./out/single_asset", "desc": "结果 JSON 保存目录"},
+        ],
+    },
+    {
+        "key": "naive",
+        "name": "买入持有 Naive 基线",
+        "tag": "naive",
+        "category": "baseline",
+        "color": "#64748b",
+        "desc": "★ 最朴素的对照基线：在样本外起点买入并一直持有到期末，全程不预测、不调仓、不择时。用累计收益/年化收益/夏普/最大回撤衡量；因信号恒定，其 IC 恒为 0，仅代表『什么都不做也能拿到多少』的下限。用来检验挖掘方法是否真的跑赢买入不动。single=单标的买入持有；cross=long 面板在首个 OOS 日等权买入全部标的后持有。",
+        "entry": "single_asset.naive_baseline",
+        "params": [
+            {"key": "mode", "label": "评价口径", "type": "select",
+             "default": "single", "options": ["single", "cross"],
+             "option_labels": {"single": "单标的（买入持有）", "cross": "横截面（等权持有全标的）"},
+             "desc": "single=一条 OHLCV；cross=long 面板(date,instrument,OHLCV)，首个 OOS 日等权买入全部标的"},
+            {"key": "data", "label": "数据文件", "type": "datafile", "default": "", "required": True,
+             "desc": "单标的 CSV/Parquet；横截面 long 面板 CSV"},
+            {"key": "target_horizon", "label": "持有观察期(根K线)", "type": "int", "default": 5, "min": 1, "max": 60, "step": 1,
+             "desc": "切分 gap 天数，与挖掘方法保持同样的时间隔离；不改变『一直持有』语义"},
+            {"key": "train_end", "label": "训练截止日", "type": "str", "default": "", "desc": "按时间切分训练/样本外；留空自动取前 80%"},
+            {"key": "oos_start", "label": "样本外起始日", "type": "str", "default": "", "desc": "买入起点；与训练区间留出 h 天 gap 防未来信息泄漏"},
             {"key": "save_dir", "label": "输出目录", "type": "str", "default": "./out/single_asset", "desc": "结果 JSON 保存目录"},
         ],
     },

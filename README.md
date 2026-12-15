@@ -4,7 +4,7 @@
     <img src="images/logo.jpg" width=275 />
 </p>
 
-> **一句话介绍**：AlphaGen 是一个「用强化学习自动生成数学公式选股因子（公式化 Alpha）」的开源研究项目。本项目在其之上做了**面向单标的（股票 / 期货 / ETF / 加密货币）的因子挖掘改造**，保留 **RL / GP（官方 gplearn）/ LLM / Alpha158+LightGBM 四种算法**并让**每种都支持单标的时序 IC 与横截面面板 IC 双口径**（`--mode single|cross`），配套**前后端分离的可视化看板 AlphaGen Studio**，让零基础用户也能在网页上完成「准备数据 → 配置参数 → 挖掘因子 → 评估 → 回测验证」的完整闭环。
+> **一句话介绍**：AlphaGen 是一个「用强化学习自动生成数学公式选股因子（公式化 Alpha）」的开源研究项目。本项目在其之上做了**面向单标的（股票 / 期货 / ETF / 加密货币）的因子挖掘改造**，保留 **3 种自动挖掘方法（RL / GP / LLM）与 2 种对照基线（Alpha158+LightGBM / Naive 买入持有）**并让**每种都支持单标的时序 IC 与横截面面板 IC 双口径**（`--mode single|cross`），配套**前后端分离的可视化看板 AlphaGen Studio**，让零基础用户也能在网页上完成「准备数据 → 配置参数 → 挖掘因子 → 评估 → 回测验证」的完整闭环。
 
 本仓库代码源自论文 [*Generating Synergistic Formulaic Alpha Collections via Reinforcement Learning*](https://dl.acm.org/doi/10.1145/3580305.3599831)（KDD 2023 ADS track），并包含后续扩展工作 [HARLA](https://doi.org/10.1007/S11704-025-41061-5)（Frontiers of Computer Science 2026）。
 
@@ -22,11 +22,11 @@
 3. [目录结构全览](#3-目录结构全览)
 4. [快速开始](#4-快速开始)
 5. [数据来源与格式](#5-数据来源与格式)
-6. [四种算法：RL / GP / LLM / Alpha158+LightGBM（全部双口径）](#6-四种算法-rl--gp--llm--alpha158lightgbm全部双口径)
+6. [五种方法：3 挖掘 + 2 基线（全部双口径）](#6-五种方法3-挖掘--2-基线全部双口径)
 7. [强化学习「换脑子」](#7-强化学习换脑子)
 8. [Web 看板 AlphaGen Studio](#8-web-看板-alphagen-studio)
 9. [配置体系与参数生效链路](#9-配置体系与参数生效链路)
-10. [回测](#10-回测) — [10.1 算子/特征扩展与日志可观测性](#101-算子--特征扩展与日志可观测性) — [10.2 同花顺 fuyao 真实行情接入](#102-同花顺-fuyao-真实行情接入) — [10.3 ATR 架构决策](#103-atr-的架构决策拆成点级特征--滚动算子) — [10.4 Alpha158 全因子入库决策](#104-alpha158-全因子入库决策算子预设而非新特征)
+10. [回测](#10-回测) — [10.1 算子/特征扩展与日志可观测性](#101-算子--特征扩展与日志可观测性) — [10.2 同花顺 fuyao 真实行情接入](#102-同花顺-fuyao-真实行情接入) — [10.3 ATR 架构决策](#103-atr-的架构决策拆成点级特征--滚动算子) — [10.4 Alpha158 全因子入库决策](#104-alpha158-全因子入库决策算子预设而非新特征) — [10.5 方法分类与 Naive 买入持有基线](#105-方法分类与-naive-买入持有基线)
 11. [研究存档与第三方源码清理](#11-研究存档与第三方源码清理)
 12. [依赖说明](#12-依赖说明)
 13. [文档导航](#13-文档导航)
@@ -47,7 +47,7 @@
 | 挖掘对象 | 全市场股票横截面 | **单标的**（股票 / 期货 / ETF / 加密）与**多标的横截面面板**，二者可切换 |
 | 数据来源 | Qlib 本地二进制行情 + baostock | **CSV / Parquet / Feather**；single=单文件 OHLCV，cross=long 面板 CSV |
 | 评价指标 | 横截面 IC / RankIC | **时序 IC / RankIC / ICIR / Newey-West t**（single）与**横截面 IC / RankIC**（cross，与原版 Qlib 口径一致） |
-| 挖掘算法 | RL（PPO）+ LLM + 外部 GP/DSO 基线 | **保留 4 种算法，全部支持单标的 + 横截面双口径**：RL / GP（官方 gplearn）/ LLM / Alpha158 + LightGBM 强基线 |
+| 方法体系 | RL（PPO）+ LLM + 外部 GP/DSO 基线 | **5 种方法、明确分两类，全部支持单标的 + 横截面双口径**：挖掘（RL / GP 官方 gplearn / LLM）+ 基线（Alpha158+LightGBM / Naive 买入持有）。基线是对照 benchmark，不是代码基类 |
 | 策略网络 | LSTM | **LSTM / Transformer / Decoder 可切换（「换脑子」）** |
 | 使用方式 | Python 脚本命令行 | **命令行 + Web 可视化看板（FastAPI + React）** |
 | 参数调整 | 改代码 / 命令行 | **前端表单可设置全部参数，且真实生效** |
@@ -74,6 +74,7 @@
 | **搜索方法** | 在「表达式空间」里找好因子的方式：强化学习（RL，MaskablePPO）、遗传规划（GP，官方 gplearn）、LLM 迭代 | `single_asset/train.py`、`single_asset/all_methods.py`、`single_asset/gp_gplearn.py` |
 | **Alpha158 因子库** | Qlib 经典手工因子集（158 个价量因子）：`alpha158.py` 是 pandas 快内核（喂 LGBM 基线），`alpha158_official.py` 同时派生 158 条可解析 AlphaGen 表达式，前端「示例」Tab 可一键载入任意因子到实验室/回测 | `single_asset/alpha158.py`、`alpha158_official.py` |
 | **Alpha158 + LightGBM 基线** | ★ 强监督学习基线：把 158 个手工因子当特征训练 LightGBM 预测未来收益，样本外 IC 与挖掘方法**同口径可直接比**——用来回答「挖出的因子能否超过机器学习基线」 | `single_asset/alpha158_lgbm.py` |
+| **Naive 买入持有基线** | ★ 最朴素对照：样本外起点买入后一直不动，不预测不调仓；恒定信号 IC 恒为 0，用收益/夏普/最大回撤衡量「不折腾」下限——检验挖掘策略是否真的跑赢买入不动 | `single_asset/naive_baseline.py` |
 | **动作屏蔽（Action Mask）** | 强化学习按前缀语法一步步拼表达式，屏蔽掉不合法的下一步，保证生成的公式一定合法 | `alphagen/rl/env/core.py` |
 | **MaskablePPO** | 带动作屏蔽的 PPO 强化学习算法（来自 sb3_contrib），是原论文的核心 | `single_asset/train.py` |
 
@@ -112,6 +113,7 @@ alphagen/
 │   ├── alpha158.py            #   Alpha158 因子计算库（158 个手工因子，供 LGBM 基线使用）
 │   ├── alpha158_official.py   #   ★ Qlib 官方 Alpha158DL 公式定义 + 158 条 AlphaGen 前缀表达式派生（单一真相源）
 │   ├── alpha158_lgbm.py       #   ★ Alpha158 + LightGBM 强基线：手工因子喂 GBDT，样本外 IC 同口径可比
+│   ├── naive_baseline.py      #   ★ Naive 买入持有基线：OOS 起点买入后不动，收益/夏普/回撤对照
 │   └── smoke_test.py          #   最小全链路自检示例
 ├── web/                       # ★ 前后端分离可视化看板 AlphaGen Studio
 │   ├── api/                   #   FastAPI 后端
@@ -159,6 +161,8 @@ alphagen/
 │   ├── test_feature_fields.py #   新特征字段：5 字段派生(含 $tr 真实波幅) + 真实列优先 + 横截面分组 + 11 通道端到端 + ATR 表达式组合
 │   ├── test_logging_enhancements.py # 日志增强：结构化格式/回测轨迹/日志下载端点
 │   ├── test_fuyao.py           #   同花顺 fuyao：信封/字段映射/key安全/日期/端点落盘与路径穿越
+│   ├── test_alpha158_expressions.py # Alpha158 全因子：158 条表达式可解析 + 与 pandas 内核数值/掩码等价 + 三处目录一致
+│   ├── test_naive_baseline.py  #   Naive 基线：净值指标 + 单标的/横截面买入持有 + CLI 落盘
 │   └── test_coverage_contract.py # 前后端全覆盖契约（AGENTS.md 第二铁律守护）
 ├── pytest.ini                 # pytest 配置（隔离损坏的第三方插件）
 ├── requirements.txt           # Python 依赖（精简后仅主链路所需，Python 3.11 可用最新版）
@@ -187,8 +191,8 @@ cd web/frontend && pnpm install && cd ../..
 **安装后先跑测试确认环境健康**（非法数据校验、参数透传、前后端覆盖契约均有自动化守护）：
 
 ```bash
-python -m pytest tests/ -q          # 后端 272 项单元测试（含边界专项 + 官方 GP/LLM/IC/scipy/pandera/Alpha158 契约 + 性能优化等价性 + RL/Transformer 性能专项 + 求值缓存/GP滚动/Alpha158向量化等价性 + 白金迭代 config/backtest/基线可见性/任务生命周期/API安全 + 算子扩展/新特征字段/日志增强 + 同花顺 fuyao 取数 + 参数前端真相源守护 + ATR($tr 派生/横截面分组/表达式组合) + Alpha158 全因子表达式解析/数值等价）
-cd web/frontend && pnpm test        # 前端 43 项单元测试（vitest）
+python -m pytest tests/ -q          # 后端 282 项单元测试（含边界专项 + 官方 GP/LLM/IC/scipy/pandera/Alpha158 契约 + 性能优化等价性 + RL/Transformer 性能专项 + 求值缓存/GP滚动/Alpha158向量化等价性 + 白金迭代 config/backtest/基线可见性/任务生命周期/API安全 + 算子扩展/新特征字段/日志增强 + 同花顺 fuyao 取数 + 参数前端真相源守护 + ATR($tr 派生/横截面分组/表达式组合) + Alpha158 全因子表达式解析/数值等价 + Naive 买入持有基线净值/双口径/CLI + 方法分类契约）
+cd web/frontend && pnpm test        # 前端 44 项单元测试（vitest）
 ```
 
 ### 4.3 方式一：命令行挖掘（最快上手）
@@ -202,10 +206,13 @@ python -m single_asset.all_methods --method gp  --data <你的数据.csv> --step
 python -m single_asset.all_methods --method llm --data <你的数据.csv> --steps 2000   # LLM：纯 LLM 迭代
 python -m single_asset.train --data <你的数据.csv>                                   # RL：MaskablePPO（详见 §4）
 
-# 强基线：Alpha158 + LightGBM
+# 基线①：Alpha158 + LightGBM（强基线，样本外 IC 与挖掘同口径）
 python -m single_asset.alpha158_lgbm --mode single --data <你的数据.csv>
 
-# 同一算法切到横截面：long 面板 CSV + --mode cross（4 种算法通用）
+# 基线②：Naive 买入持有（样本外起点买入后一直不动，用收益/夏普/回撤对照）
+python -m single_asset.naive_baseline --mode single --data <你的数据.csv>
+
+# 同一算法切到横截面：long 面板 CSV + --mode cross（5 种方法通用）
 PYTHONPATH=. python -m single_asset.all_methods --method gp --mode cross --data <面板.csv> \
     --min_stocks 5 --steps 2000
 
@@ -221,9 +228,13 @@ PYTHONPATH=. python -m single_asset.alpha158 --mode cross  --data <面板.csv>  
 # ★ Alpha158 + LightGBM 强基线（检验挖掘能否超过机器学习基线；样本外 IC 与上面同口径）
 PYTHONPATH=. python -m single_asset.alpha158_lgbm --mode single --data <你的数据.csv> --target_horizon 5
 PYTHONPATH=. python -m single_asset.alpha158_lgbm --mode cross  --data <面板.csv> --num_leaves 31 --n_estimators 200
+
+# ★ Naive 买入持有基线：OOS 首日买入后不动（横截面=等权买入全部标的）
+PYTHONPATH=. python -m single_asset.naive_baseline --mode single --data <你的数据.csv> --oos_start 2024-01-01
+PYTHONPATH=. python -m single_asset.naive_baseline --mode cross  --data <面板.csv>
 ```
 
-查看全部参数：`python -m single_asset.all_methods -h`、`PYTHONPATH=. python -m single_asset.train --help`、`python -m single_asset.alpha158 -h`、`python -m single_asset.alpha158_lgbm -h`。
+查看全部参数：`python -m single_asset.all_methods -h`、`PYTHONPATH=. python -m single_asset.train --help`、`python -m single_asset.alpha158 -h`、`python -m single_asset.alpha158_lgbm -h`、`python -m single_asset.naive_baseline -h`。
 
 ### 4.4 方式二：Web 看板（推荐新人）
 
@@ -294,9 +305,9 @@ pkill -f 'uvicorn web.api.main' ; pkill -f 'vite'
 - 国内期货：`akshare` 期货日线接口（需自行拼接连续合约）
 - 加密货币：`ccxt` 的 `exchange.fetch_ohlcv(symbol, timeframe)`
 
-### 5.3 横截面面板格式（4 种算法 cross 模式通用）
+### 5.3 横截面面板格式（5 种方法 cross 模式通用）
 
-**全部 4 种算法**（RL / GP / LLM / Alpha158+LightGBM）的横截面口径都使用同一份 long 格式面板 CSV/Parquet：
+**全部 5 种方法**（挖掘：RL / GP / LLM；基线：Alpha158+LightGBM / Naive 买入持有）的横截面口径都使用同一份 long 格式面板 CSV/Parquet：
 
 ```csv
 date,instrument,open,high,low,close,volume,vwap
@@ -317,23 +328,29 @@ date,instrument,open,high,low,close,volume,vwap
 
 ---
 
-## 6. 四种算法：RL / GP / LLM / Alpha158+LightGBM（全部双口径）
+## 6. 五种方法：3 挖掘 + 2 基线（全部双口径）
 
-平台**只保留 4 种算法**。三种挖掘方法（RL / GP / LLM）的**评价与入池完全一致**：`SharedContext.evaluate()` → 因子池 `try_new_expr()`，差别只在「如何生成候选表达式」。**全部 4 种算法均支持 `--mode single|cross` 双口径**——共用同一套表达式、因子池与 IC 函数，仅按 mode 替换数据容器与 IC 计算器。Alpha158+LightGBM 是需超越的强基线，共同回答一个核心问题：**「自动挖出的表达式因子，能不能超过经典手工因子 + 机器学习模型？」**
+平台共 5 种方法，**明确分两类**（基线是对照 benchmark，**不是代码继承意义上的"基类"**）：
 
-| 算法 | key | 核心思路 | 入口 | 单标的 | 横截面 | 适合场景 |
-|---|---|---|---|:---:|:---:|---|
-| **RL（推荐）** | `single_asset_rl` | MaskablePPO 交互式一步步拼表达式，IC 作奖励，支持「换脑子」 | `single_asset.train` | ✅ | ✅ | 追求最优、可换网络结构 |
-| **GP（官方 gplearn）** | `gp` | 官方 `SymbolicRegressor` 符号回归：预计算时序特征→进化(pearson=IC)→表达式树翻译回 AlphaGen 入池 | `all_methods --method gp` | ✅ | ✅ | 官方实现、无需自研循环、快 |
-| **纯 LLM 迭代** | `llm_only` | 让大模型周期性提议/改写因子；无 API key 时用内置启发式提案器 | `all_methods --method llm` | ✅ | ✅ | 结合大模型先验 |
-| **Alpha158 + LightGBM ★** | `alpha158_lgbm` | 158 个手工因子当特征、LightGBM 回归拟合未来收益，样本外 IC 与挖掘同口径；全部超参可调 | `single_asset.alpha158_lgbm` | ✅ | ✅ | **要超越的强基线**；检验挖掘的增量价值 |
+- **挖掘方法（`category=mining`，3 种）**：RL / GP / LLM —— 自动在表达式空间搜索**新因子**，评价与入池完全一致：`SharedContext.evaluate()` → 因子池 `try_new_expr()`，差别只在「如何生成候选表达式」。
+- **基线方法（`category=baseline`，2 种）**：Alpha158+LightGBM / Naive 买入持有 —— **不挖新因子**，只提供对照目标。Alpha158+LGBM 是「要超越的强基线」（经典手工因子 + 机器学习），Naive 是「买入后一直不动」的收益下限。
 
-> **为什么移除 DSO / HARLA / 独立 Alpha158**：DSO 官方 TF 版死绑 `tensorflow==1.14/numpy≤1.19`，官方 PyTorch 重构版仍锁 `numpy==1.19.5/numba==0.53.1` 且需 Cython 编译，在当前 Python 3.11 + numpy 2.x 均装不上，且与本项目 IC 评价/表达式体系不兼容；HARLA 与独立 Alpha158 基线价值已分别被 RL+LLM 和 Alpha158+LightGBM 覆盖。精简后 4 种算法全链路更清晰、可维护。
+**全部 5 种方法均支持 `--mode single|cross` 双口径**——共用同一套表达式、因子池与 IC 函数，仅按 mode 替换数据容器与 IC 计算器。两类方法共同回答：**「自动挖出的表达式因子，能不能超过经典手工因子+机器学习（强基线）？又是否真的跑赢什么都不做的买入持有（Naive）？」** 前端 `/mining` 与 `/compare` 均按此分类渲染（挖掘/基线徽标 + 分组说明），避免把基线误当成挖掘算法。
 
-> **双口径说明（`--mode single|cross`，4 种算法通用）**：
+| 类别 | 方法 | key | 核心思路 | 入口 | 单标的 | 横截面 | 适合场景 |
+|---|---|---|---|---|:---:|:---:|---|
+| 挖掘 | **RL（推荐）** | `single_asset_rl` | MaskablePPO 交互式一步步拼表达式，IC 作奖励，支持「换脑子」 | `single_asset.train` | ✅ | ✅ | 追求最优、可换网络结构 |
+| 挖掘 | **GP（官方 gplearn）** | `gp` | 官方 `SymbolicRegressor` 符号回归：预计算时序特征→进化(pearson=IC)→表达式树翻译回 AlphaGen 入池 | `all_methods --method gp` | ✅ | ✅ | 官方实现、无需自研循环、快 |
+| 挖掘 | **纯 LLM 迭代** | `llm_only` | 让大模型周期性提议/改写因子；无 API key 时用内置启发式提案器 | `all_methods --method llm` | ✅ | ✅ | 结合大模型先验 |
+| 基线 | **Alpha158 + LightGBM ★** | `alpha158_lgbm` | 158 个手工因子当特征、LightGBM 回归拟合未来收益，样本外 IC 与挖掘同口径；全部超参可调 | `single_asset.alpha158_lgbm` | ✅ | ✅ | **要超越的强基线**；检验挖掘的增量价值 |
+| 基线 | **Naive 买入持有 ★** | `naive` | OOS 起点买入后一直不动，不预测/不调仓；恒定信号 IC 恒为 0，用收益/夏普/回撤衡量「不折腾」下限 | `single_asset.naive_baseline` | ✅ | ✅ | **要跑赢的下限**；检验策略是否真的优于买入不动 |
+
+> **为什么移除 DSO / HARLA / 独立 Alpha158**：DSO 官方 TF 版死绑 `tensorflow==1.14/numpy≤1.19`，官方 PyTorch 重构版仍锁 `numpy==1.19.5/numba==0.53.1` 且需 Cython 编译，在当前 Python 3.11 + numpy 2.x 均装不上，且与本项目 IC 评价/表达式体系不兼容；HARLA 与独立 Alpha158 基线价值已分别被 RL+LLM 和 Alpha158+LightGBM 覆盖。精简后 5 种方法全链路更清晰、可维护。
+
+> **双口径说明（`--mode single|cross`，5 种方法通用）**：
 > - **单标的模式**（`--mode single`，默认）：一条 OHLCV 时间序列（N=1），用 `TimeSeriesAlphaCalculator` 算时序 IC / RankIC / ICIR / Newey-West t；LightGBM 版还会给出训练集 IC（诊断过拟合）与特征重要性 Top10。
 > - **横截面模式**（`--mode cross`）：long 格式面板 CSV（列 `date,instrument,open,high,low,close,volume[,vwap]`），由 `PanelData` 转成 `[T,F,N]`，用 `CrossSectionAlphaCalculator` 每天对全部标的算一次横截面 IC 再对时间平均。`min_stocks` 控制每日最少有效标的数。
-> - **公平性**：两种口径共用同一目标 `close[t+h]/close[t]-1` 与同一套 IC 函数；横截面 IC 与原版 Qlib 数值一致，所有算法的样本外 `oos_ic` 可直接横向比较。Alpha158 快内核仍用 pandas/numpy；Slope/Quantile/IdxMax 等缺口算子已补进 AlphaGen 表达式体系，并由 158 条预设与数值等价测试锁定（详见 10.4）。
+> - **公平性**：两种口径共用同一目标 `close[t+h]/close[t]-1` 与同一套 IC 函数；横截面 IC 与原版 Qlib 数值一致。挖掘方法与 Alpha158+LGBM 的样本外 `oos_ic` 可直接横向比较；**Naive 是恒定信号、IC 恒为 0，只能通过收益/夏普/最大回撤对照**（不可拿 IC 比）。Alpha158 快内核仍用 pandas/numpy；Slope/Quantile/IdxMax 等缺口算子已补进 AlphaGen 表达式体系，并由 158 条预设与数值等价测试锁定（详见 10.4）。
 
 > **GP 实现要点**：官方 gplearn 的 `fit` 强制数值输入，无法照搬原论文「字符串表达式终端」技巧（那依赖被删掉的修改版 gplearn）。本项目做法是把一组真实 AlphaGen 表达式（基础价量 + `Ref/Mean/Std/Delta` 的多窗口）预计算成数值特征列喂给官方 `SymbolicRegressor`，用官方内置 `pearson`（=IC）/ `spearman`（=RankIC）metric 驱动进化，训练完成后把表达式树翻译回 AlphaGen 前缀表达式入池。进化机制（初始化/锦标赛选择/交叉/变异/精英）100% 官方实现，代价是时序窗口在特征里预设（`feature_windows` 参数可调），不再由树动态选择。
 
@@ -342,7 +359,8 @@ date,instrument,open,high,low,close,volume,vwap
 - **挖掘方法共同参数**：`mode`、`min_stocks`（cross 用）、`data`、`target_horizon`、`pool_capacity`、`steps`、`train_end`、`oos_start`、`seed`、`rank_ic` 等（见 `MODE_PARAMS` + `SINGLE_ASSET_CORE`）。
 - **GP 专属参数**：`population_size`、`tournament_size`、`init_depth_min/max`、`p_crossover`、`p_subtree_mutation`、`p_hoist_mutation`、`p_point_mutation`、`p_point_replace`、`parsimony_coefficient`、`feature_windows`（`steps ÷ population_size` = 进化代数）。
 - **LLM 方法**：配置 `--llm_api_base` / `--llm_api_key` / `--llm_model` 走真实 OpenAI 兼容接口，调用使用 **OpenAI 官方 SDK**（`openai==3.68.0` 的 `OpenAI()` client，自带超时/重试/结构化错误；`base_url` 自动兼容带 `/chat/completions` 或 `/v1` 的写法）；key 通过环境变量 `AG_LLM_API_KEY` 安全注入。不配置则用内置启发式提案器，无需外网；API 调用失败也会自动回退启发式。
-- **所有算法的全部参数**都可在 Web 看板「因子挖掘」页设置，由 `web/api/catalog.py` 结构化描述、后端动态生成命令行。
+- **所有方法的全部参数**都可在 Web 看板「因子挖掘」页设置，由 `web/api/catalog.py` 结构化描述、后端动态生成命令行；前端按 `category` 把方法分成「挖掘 / 基线」两组并给出分类说明。
+- **基线方法参数**：Alpha158+LGBM 的 `mode/data/target_horizon/...` 与 GBDT 超参全部前端可调；Naive 只需 `mode/data/target_horizon/train_end/oos_start/save_dir`，无模型超参。
 
 ---
 
@@ -401,11 +419,11 @@ PYTHONPATH=. python -m single_asset.train --data <数据.csv> \
 |---|---|---|---|
 | ① | 数据管理 | `/data` | 上传 / 生成 / **同花顺 fuyao 拉取真实 K 线** / 预览 OHLCV（CSV/Parquet）；导入即校验能否挖掘，单标的/横截面双口径体检报告 |
 | ② | 全局配置 | `/settings` | 设置算子、时间窗、常数、奖励等全局参数与依赖状态 |
-| ③ | 因子挖掘 | `/mining` | 选择 4 种算法之一（RL / 官方 gplearn GP / LLM / Alpha158+LightGBM）、配置全部超参、启动/停止训练、看实时进度日志 |
+| ③ | 因子挖掘 | `/mining` | 按「挖掘方法 / 基线方法」两组选择 5 种方法之一（挖掘：RL / 官方 gplearn GP / LLM；基线：Alpha158+LightGBM / Naive 买入持有），带分类说明与徽标、配置全部超参、启动/停止训练、看实时进度日志 |
 | ④ | 因子池 | `/pool` | 查看挖掘产出的因子、权重、IC 表现 |
 | ⑤ | 表达式实验室 | `/expression` | 手写/载入表达式、语法校验、实时 IC/ICIR/IC 曲线分析 |
 | ⑥ | 策略回测 | `/backtest` | 用因子跑择时回测，看净值曲线与夏普/回撤等指标 |
-| ⑦ | 方法对比 | `/compare` | 七种方法（含两类基线）的特性、单标的/横截面矩阵、参考 IC 与「LGBM 基线」参考线横向对比 |
+| ⑦ | 方法对比 | `/compare` | 5 种方法（3 挖掘 + 2 基线）的类别、特性、单标的/横截面矩阵、参考 IC 与「LGBM 基线」参考线横向对比；Naive 行标注为恒定信号、不画 IC |
 | — | 总览 | `/` | 全局状态、依赖版本、GPU、近期任务 |
 
 ### 8.3 主要 API
@@ -534,6 +552,27 @@ Alpha158 的 158 个因子要「每一个都能被表达式实验室 / RL / GP /
 - `IdxMax/IdxMin` 返回**距极值的天数**（0..N-1，与 Qlib 一致），Aroon 由 `IdxMax/N` 得到；旧 `Rank` 方向与 Qlib 相反，Alpha158 统一用 `TSRank`。
 - 强基线 LGBM **仍走 pandas/numpy 快内核**，不改成表达式逐条求值；表达式版本负责可发现性、可组合性与一致性契约。
 
+### 10.5 方法分类与 Naive 买入持有基线
+
+**问题**：此前 4 种算法并列展示，容易把 Alpha158+LightGBM 误当成「第四种挖掘算法」。它其实不产出新因子表达式，只是对照用的强基线。
+
+**决策（前后端统一，均为前端真相源）**：
+
+- `catalog.METHODS` 每个方法带 `category`：`mining`（RL / GP / LLM）或 `baseline`（Alpha158+LGBM / Naive）。
+- 前端 `/mining` 按 `category` 把 Tabs 分成「挖掘方法 / 基线方法」两组，组头写明「自动产出新因子表达式」与「固定或朴素对照，不产生新因子」；选中项徽标写明「挖掘 · 产出新表达式」或「基线 · 不挖新因子」。页面标题由「选择挖掘方法」改为「选择方法」。
+- 前端 `/compare` 增加「类别」列与基线徽标；Naive 的 IC 单元格显示「— (恒定信号)」而非 0，避免误读。
+- `/api/methods/compare` 的 `note` 与 `items` 同步标注 `category` / `is_baseline`；`tests/test_coverage_contract.py` 断言对比页同时覆盖两类且 Naive 为基线。
+
+**Naive 买入持有基线**（`single_asset/naive_baseline.py`）：
+
+- **语义**：`single` = 样本外首根收盘价买入并持有到最后一根；`cross` = 首个 OOS 交易日等权买入全部标的后不再调仓（组合净值 = 各标的 `P_t / P_买入` 的等权平均，权重自然漂移，**非每日再平衡**）。
+- **时间隔离**：复用 `alpha158_lgbm._split_positions`，与挖掘方法同口径、样本外前留出 `target_horizon` 天 gap。
+- **评价指标**：恒定信号 ⇒ **IC 恒为 0**，不能拿 IC 与挖掘方法比；输出 `total_return / annual_return / annual_vol / sharpe / max_drawdown` 与下采样净值序列，落盘 `naive_single.json` / `naive_cross.json`。
+- **结果可见**：`/api/pool/list` 收录 `naive_*.json` 并标为 `baseline`，展示用 `annual_return`（不是 `best_ic`），避免把收益当成 IC。
+- **参数全前端传入**：`mode/data/target_horizon/train_end/oos_start/save_dir`，无后端隐藏默认值、无环境变量读取。
+
+**公平性提醒**：Naive 是「不折腾」的收益下限，不是强基线。只有策略的样本外收益/夏普稳定跑赢 Naive，且 IC 跑赢 Alpha158+LGBM，才算挖掘方法真正有效。
+
 ---
 
 ## 11. 源码精简与第三方依赖清理
@@ -542,7 +581,7 @@ Alpha158 的 158 个因子要「每一个都能被表达式实验室 / RL / GP /
 
 - **删除源码拷贝**：仓库内不再保留 `gplearn/`、`dso/` 目录。
 - **GP 改用官方实现**：主链路 GP 使用 PyPI 官方 `gplearn==0.4.3`（`single_asset/gp_gplearn.py`），彻底放弃原自研 GP 循环。
-- **DSO / HARLA / 独立 Alpha158 移除**：DSO 官方版死绑旧版 TF/numpy 与当前环境不兼容；HARLA 价值由 RL+LLM 覆盖；独立 Alpha158 由更强的 Alpha158+LightGBM 覆盖。平台只提供 4 种算法（RL / GP / LLM / Alpha158+LightGBM）。
+- **DSO / HARLA / 独立 Alpha158 移除**：DSO 官方版死绑旧版 TF/numpy 与当前环境不兼容；HARLA 价值由 RL+LLM 覆盖；独立 Alpha158 由更强的 Alpha158+LightGBM 覆盖。平台提供 5 种方法：3 种挖掘（RL / GP / LLM）+ 2 种基线（Alpha158+LightGBM / Naive 买入持有）。
 - **彻底清理僵尸子系统**（源码精简）：删除与主链路完全断开的 `alphagen_qlib/`（冒牌 qlib 数据层）、`alphagen_llm/`（旧 LLM 客户端，已被官方 openai SDK 取代）、`alphagen_generic/`（自研算子/特征库）、`alphagen/trade/`、`scripts/`、`data_collection/`、`research/`、`backtest.py`、`trade_decision.py`。`FeatureType` 与 `StockData` 协议已提取到 `alphagen/data/feature_type.py`（零 qlib 依赖、零 pandas 加载逻辑）。
 - **清理运行时残留**：删除 `out/`、`data_uploads/`、`__pycache__` 等产物目录与旧检查报告；`.gitignore` 补充忽略规则。
 - 相关排查过程见 `docs/AlphaGen第三方源码入库排查报告.html`、`docs/AlphaGen自研代码第三方库替代排查报告.html`。
@@ -653,15 +692,15 @@ Alpha158 的 158 个因子要「每一个都能被表达式实验室 / RL / GP /
 
 | 层面 | 框架 | 运行命令 | 覆盖范围 |
 |---|---|---|---|
-| 后端 | pytest + FastAPI TestClient | `python -m pytest tests/ -q` | 272 项：数据校验全部边界（缺列/非数值/负价格/行数不足/恒定价/标的不足/面板稀疏/日期异常）+ 边界专项 23 项（inf/NaN/空数据/单行/大小写列名/零成交量/MIN_ROWS 与 RECOMMENDED_ROWS 精确阈值/横截面日期阈值/数据容器构造期抛错/404/日期越界回退/缺省参数）、官方 gplearn GP 引擎专项（表达式树翻译/非法输入拒绝/预计算特征/single+cross 端到端）、官方 openai SDK 专项（SDK 调用路径/base_url 归一化/响应解析/空响应拒绝）、性能优化等价性 4 项（坐标下降全局最优 + 向量化秩次与 scipy 逐元素一致）、RL 性能专项 12 项（线程数决策/幂等 + 动作掩码缓存正确性 + save_freq 保存频率）、Transformer 专项 11 项（padding 裁剪逐元素等价 + masked 池化忽略 padding + 两模式输出差异 + 工厂装配 pool_mode + 全 padding/满长边界）、求值缓存专项 7 项（开关数值一致 + 命中不重算 + clone 隔离 + 淘汰重算 + 单标的/横截面）、GP 滚动向量化 11 项（sliding_window_view 与逐行循环逐元素一致含 NaN）、Alpha158 向量化 6 项（5 个滚动算子等价 + 边界 + 158 因子完整）、白金迭代 config/backtest 7 项（config GET/POST/reset 三端点 + 未知键过滤 + monkeypatch 隔离写盘 + backtest 自定义表达式/成本参数/负净值不复现复数）、基线可见性 4 项（强基线 alpha158_lgbm_*.json 入池列表 + oos_ic 映射 + top_features 降级展示 + 去重）、任务生命周期 7 项（stop 竞态：SIGTERM 后保持 stopped 不被 rc 覆盖 + 进程已退出容错 + 正常完成仍 done；重启恢复：running/queued→interrupted + 终态保留 + 损坏文件跳过）、API 安全 5 项（generate 相对/绝对路径遍历净化 + n_days 上限 422 + 超限上传 413 且不落盘）、列名别名归一化、上传 400 拦截且不落盘、校验端点三模式、命令构建与参数真实消费、脚本 flag 接受度、算子扩展 24 项（6 启用+8 新增算子数值等价/近零边界 + 解析链路 + expression/config/catalog 三处一致）、新特征字段 16 项（5 字段 OHLCV 派生 + 真实列优先 + 别名归一化 + 单标的/横截面 11 通道 + 表达式求值 + catalog 一致 + TR 真实波幅数值等价/首行退化/横截面按标的分组不串数据/真实 tr 列优先 + ATR 由 Mean/Ema($tr,N) 组合可解析可求值 + catalog ATR 模板）、日志增强 14 项（结构化日志 format/parse 互逆 + RAW 兜底 + StageTracer + 回测 logs/trace 端点 + 日志下载路径安全）、同花顺 fuyao 取数 22 项（信封 code!=0 业务错误/无 key 不发请求/key 只在 header 不进 URL/字段映射 date_ms→date+turnover→amount+真实vwap/停牌空值行丢弃/vwap 退化典型价/日期 UTC+8/无效周期复权/日期先后/key 仅前端传入且 env 无效/env 引用源码级守护/掩码不泄露完整 key/search 缺 key 422+POST body/search+fetch 缺 key 422/fetch 落盘+校验+parquet+路径穿越净化+上游错误 400）、4 算法范围与双口径契约、Alpha158 全因子表达式 10 项（158 名齐全 + 全部可解析 + 与 pandas 内核逐因子数值/NaN 掩码一致 + 前端预设齐全 + FeatureType 未扩 + 8 新算子语义与三处一致） |
-| 前端 | vitest + jsdom + testing-library | `cd web/frontend && pnpm test` | 43 项：API 校验报告结构化错误解析（含上传被拒 report 透传、detail 为纯字符串、非 JSON body、report=null、业务失败 ok:false）、validateData 路径编码、校验报告卡片对非法/合格数据的展示与展开、ModeBlock 单口径边界（无问题/stats 缺失/未知 recommend/超多统计项截断为 8）、日志增强 7 项（5 级别着色映射 + LogViewer 结构化/原始回退/空日志 + BacktestTrace 阶段耗时与中间量展示）、fuyao 12 项（key 前端本地维护含掩码/未配置提示/短 key 掩码/sensitive 用 password/catalog 参数渲染/标的检索回写 thscode/缺 key 本地拦截/拉取成功回调/业务与网络失败展示 + api 封装 2 项：search POST body key 不进 URL/fetch 提交含 key）、catalog 契约 2 项（$tr 特征与 ATR 模板 + 158 条 Alpha158 预设均由 catalog 动态透传，前端零硬编码渲染） |
+| 后端 | pytest + FastAPI TestClient | `python -m pytest tests/ -q` | 282 项：数据校验全部边界（缺列/非数值/负价格/行数不足/恒定价/标的不足/面板稀疏/日期异常）+ 边界专项 23 项（inf/NaN/空数据/单行/大小写列名/零成交量/MIN_ROWS 与 RECOMMENDED_ROWS 精确阈值/横截面日期阈值/数据容器构造期抛错/404/日期越界回退/缺省参数）、官方 gplearn GP 引擎专项（表达式树翻译/非法输入拒绝/预计算特征/single+cross 端到端）、官方 openai SDK 专项（SDK 调用路径/base_url 归一化/响应解析/空响应拒绝）、性能优化等价性 4 项（坐标下降全局最优 + 向量化秩次与 scipy 逐元素一致）、RL 性能专项 12 项（线程数决策/幂等 + 动作掩码缓存正确性 + save_freq 保存频率）、Transformer 专项 11 项（padding 裁剪逐元素等价 + masked 池化忽略 padding + 两模式输出差异 + 工厂装配 pool_mode + 全 padding/满长边界）、求值缓存专项 7 项（开关数值一致 + 命中不重算 + clone 隔离 + 淘汰重算 + 单标的/横截面）、GP 滚动向量化 11 项（sliding_window_view 与逐行循环逐元素一致含 NaN）、Alpha158 向量化 6 项（5 个滚动算子等价 + 边界 + 158 因子完整）、白金迭代 config/backtest 7 项（config GET/POST/reset 三端点 + 未知键过滤 + monkeypatch 隔离写盘 + backtest 自定义表达式/成本参数/负净值不复现复数）、基线可见性 4 项（强基线 alpha158_lgbm_*.json 入池列表 + oos_ic 映射 + top_features 降级展示 + 去重）、任务生命周期 7 项（stop 竞态：SIGTERM 后保持 stopped 不被 rc 覆盖 + 进程已退出容错 + 正常完成仍 done；重启恢复：running/queued→interrupted + 终态保留 + 损坏文件跳过）、API 安全 5 项（generate 相对/绝对路径遍历净化 + n_days 上限 422 + 超限上传 413 且不落盘）、列名别名归一化、上传 400 拦截且不落盘、校验端点三模式、命令构建与参数真实消费、脚本 flag 接受度、算子扩展 24 项（6 启用+8 新增算子数值等价/近零边界 + 解析链路 + expression/config/catalog 三处一致）、新特征字段 16 项（5 字段 OHLCV 派生 + 真实列优先 + 别名归一化 + 单标的/横截面 11 通道 + 表达式求值 + catalog 一致 + TR 真实波幅数值等价/首行退化/横截面按标的分组不串数据/真实 tr 列优先 + ATR 由 Mean/Ema($tr,N) 组合可解析可求值 + catalog ATR 模板）、日志增强 14 项（结构化日志 format/parse 互逆 + RAW 兜底 + StageTracer + 回测 logs/trace 端点 + 日志下载路径安全）、同花顺 fuyao 取数 22 项（信封 code!=0 业务错误/无 key 不发请求/key 只在 header 不进 URL/字段映射 date_ms→date+turnover→amount+真实vwap/停牌空值行丢弃/vwap 退化典型价/日期 UTC+8/无效周期复权/日期先后/key 仅前端传入且 env 无效/env 引用源码级守护/掩码不泄露完整 key/search 缺 key 422+POST body/search+fetch 缺 key 422/fetch 落盘+校验+parquet+路径穿越净化+上游错误 400）、5 方法范围/分类与双口径契约（3 挖掘 + 2 基线，category 合法 + 对比页两类齐全且 Naive 为基线）、Naive 买入持有基线 7 项（净值指标单调递增/回撤/边界 + 单标的上涨下跌数值 + 横截面等权买入不动 + 短数据报错 + CLI 落盘）、Alpha158 全因子表达式 10 项（158 名齐全 + 全部可解析 + 与 pandas 内核逐因子数值/NaN 掩码一致 + 前端预设齐全 + FeatureType 未扩 + 8 新算子语义与三处一致） |
+| 前端 | vitest + jsdom + testing-library | `cd web/frontend && pnpm test` | 44 项：API 校验报告结构化错误解析（含上传被拒 report 透传、detail 为纯字符串、非 JSON body、report=null、业务失败 ok:false）、validateData 路径编码、校验报告卡片对非法/合格数据的展示与展开、ModeBlock 单口径边界（无问题/stats 缺失/未知 recommend/超多统计项截断为 8）、日志增强 7 项（5 级别着色映射 + LogViewer 结构化/原始回退/空日志 + BacktestTrace 阶段耗时与中间量展示）、fuyao 12 项（key 前端本地维护含掩码/未配置提示/短 key 掩码/sensitive 用 password/catalog 参数渲染/标的检索回写 thscode/缺 key 本地拦截/拉取成功回调/业务与网络失败展示 + api 封装 2 项：search POST body key 不进 URL/fetch 提交含 key）、catalog 契约 3 项（$tr 特征与 ATR 模板 + 158 条 Alpha158 预设 + 方法 category 分类与 naive 基线，均由 catalog 动态透传，前端零硬编码渲染） |
 
 **关键守护点**：
 
 - **非法数据入口拦截**：`tests/test_validate.py` 对每一种不规范数据断言其被 `validate_single` / `validate_cross` 判为不可用并给出具体原因；`tests/test_api.py` 断言不规范上传返回 400 且**坏文件不落盘**；`tests/test_edge_cases.py` 覆盖临界边界。
 - **边界排查实战成果**：边界专项测试曾捕获一个真实缺陷——单个 `inf`（无穷大）值会被 `np.isfinite` 从有效行静默剔除，而 `_check_numeric` 只统计 `isna` 未统计 `isinf`，导致含 `inf` 的数据仍被判为可用。已修复：`_check_numeric` 新增 `non_finite_cells` 统计并对 `inf` 报错，与 `NaN` 处理对齐。这正是"边界条件排查"的价值——普通用例发现不了、却会在真实脏数据上中招的问题被自动化拦在入口。
 - **参数不悬空**：`tests/test_command_build.py` + `tests/test_coverage_contract.py` 断言 `catalog.py` 暴露的每个参数都被 `_build_command` 读取、生成的每个 `--flag` 都被目标脚本 argparse 接受、每种参数类型前端都能渲染。
-- **前后端契约**：`tests/test_coverage_contract.py` 断言后端每个 `/api` 端点前端都有封装、后端无孤儿调用、`catalog` 每个顶层字段前端类型都有声明、算法集合恰为 4 种（DSO/HARLA/独立 Alpha158 不得复活）、全部算法双口径元数据一致。
+- **前后端契约**：`tests/test_coverage_contract.py` 断言后端每个 `/api` 端点前端都有封装、后端无孤儿调用、`catalog` 每个顶层字段前端类型都有声明、方法集合恰为 5 种（3 挖掘 + 2 基线，`category` 合法；DSO/HARLA/独立 Alpha158 不得复活）、对比页两类齐全且 Naive 为基线、全部方法双口径元数据一致。
 - **Alpha158 表达式契约**：`tests/test_alpha158_expressions.py` 断言 158 条官方因子表达式全部可解析、与 pandas 内核逐因子数值及 NaN 掩码一致、前端预设齐全且 `FeatureType` 没有因 Alpha158 增项而扩通道。
 
 `pytest.ini` 已隔离本环境中损坏的第三方 pytest 插件，`python -m pytest tests/ -q` 开箱即用。

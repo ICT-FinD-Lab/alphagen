@@ -768,6 +768,16 @@ def _build_command(method_key: str, params: Dict[str, Any]) -> List[str]:
             cmd += ["--min_stocks", str(params.get("min_stocks", 5))]
         return cmd
 
+    # Naive 买入持有基线：OOS 起点买入后不动，用收益/夏普/回撤作为"不折腾"下限
+    if method_key == "naive":
+        return [py, "-m", "single_asset.naive_baseline",
+                "--mode", str(params.get("mode", "single") or "single"),
+                "--data", _resolve_single_data(params),
+                "--target_horizon", str(int(params.get("target_horizon", 5))),
+                "--train_end", str(params.get("train_end", "") or ""),
+                "--oos_start", str(params.get("oos_start", "") or ""),
+                "--save_dir", str(params.get("save_dir", "./out/single_asset"))]
+
     # GP / LLM 走 single_asset.all_methods（官方 gplearn 的 GP + LLM 迭代），
     # 共享单标的/横截面 IC/因子池。RL 与 Alpha158+LGBM 各有独立入口。
     if method_key in ("gp", "llm_only"):
@@ -957,20 +967,30 @@ def train_stop(task_id: str):
 def pool_list():
     items = []
     if OUT_DIR.exists():
-        # 两类产物：挖掘因子池 *_pool.json + 强基线 alpha158_lgbm_*.json
-        # 基线是"要超越的目标"，必须与因子池一同展示，否则用户看不到基线结果。
+        # 三类产物：挖掘因子池 *_pool.json + 强基线 alpha158_lgbm_*.json + Naive naive_*.json
+        # 两类基线都是"要超越/要跑赢的目标"，必须与因子池一同展示。
         seen: set[str] = set()
-        candidates = list(OUT_DIR.rglob("*_pool.json")) + list(OUT_DIR.rglob("alpha158_lgbm_*.json"))
+        candidates = (list(OUT_DIR.rglob("*_pool.json"))
+                      + list(OUT_DIR.rglob("alpha158_lgbm_*.json"))
+                      + list(OUT_DIR.rglob("naive_*.json")))
         for p in sorted(candidates):
             if str(p) in seen:
                 continue
             seen.add(str(p))
             try:
                 d = json.loads(p.read_text())
-                is_baseline = "top_features" in d and "exprs" not in d
+                is_baseline = (p.name.startswith("alpha158_lgbm_") or p.name.startswith("naive_")
+                               or ("top_features" in d and "exprs" not in d))
+                metric_label = "IC"
                 if is_baseline:
-                    size = len(d.get("top_features", []))
-                    best_ic = d.get("oos_ic")
+                    if d.get("method") == "naive":
+                        # Naive 恒定信号 IC=0，用年化收益作为展示指标，避免误读成 IC
+                        size = int(d.get("n_points", 0))
+                        best_ic = d.get("annual_return")
+                        metric_label = "年化收益"
+                    else:
+                        size = len(d.get("top_features", []))
+                        best_ic = d.get("oos_ic")
                     kind = "baseline"
                 else:
                     exprs = d.get("exprs", [])
@@ -984,6 +1004,7 @@ def pool_list():
                     "best_ic": _fmt_num(best_ic),
                     "modified": datetime.fromtimestamp(p.stat().st_mtime).isoformat(),
                     "kind": kind,
+                    "metric_label": metric_label,
                 })
             except Exception:
                 pass
@@ -1173,12 +1194,13 @@ def methods_compare():
     # 所有方法现均支持单标的（共享同一套数据/时序IC/因子池），无需 Qlib。
     # 参考 IC 区间仅用于方法特性对比（示意），实际结果以后端训练产物为准。
     return {
-        "note": "★ 目标：让因子挖掘的样本外 IC 超过『Alpha158 + LightGBM』强基线。平台保留 4 种算法（RL / GP / LLM / Alpha158+LightGBM），全部支持单标的时序与横截面 long 面板双口径，且共用同一目标(close[t+h]/close[t]-1)与同一 IC 函数，样本外 IC 可直接横向比较。GP 已改用官方 gplearn，Alpha158+LightGBM 为需超越的强基线。用 --mode single|cross 切换口径。参考值仅用于特性对比，实际结果以训练产物为准。",
+        "note": "★ 方法分两类：挖掘方法（RL / GP / LLM，自动产出新因子表达式）与基线方法（Alpha158+LightGBM / Naive 买入持有，用于对照，不挖新因子）。基线不是代码意义上的基类，而是实验里的 benchmark：Alpha158+LGBM 是需超越的强基线，Naive 是『买入后一直不动』的收益下限。全部方法支持单标的与横截面 long 面板双口径，挖掘方法与 Alpha158+LGBM 共用同一目标(close[t+h]/close[t]-1)与同一 IC 函数，样本外 IC 可直接横向比较；Naive 恒定信号 IC 恒为 0，仅用收益/夏普/回撤对照。GP 用官方 gplearn。用 --mode single|cross 切换口径。参考值仅用于特性对比，实际结果以训练产物为准。",
         "items": [
-            {"method": "RL (PPO) 强化学习", "tag": "single_asset", "ic": 0.1345, "rank_ic": 0.1644, "speed": "中", "needs_qlib": False, "single_asset": True, "cross_section": True, "color": "#2563eb"},
-            {"method": "GP 遗传规划 (官方 gplearn)", "tag": "gp", "ic": 0.0312, "rank_ic": 0.0388, "speed": "快", "needs_qlib": False, "single_asset": True, "cross_section": True, "color": "#ea580c"},
-            {"method": "纯 LLM 迭代", "tag": "llm", "ic": 0.0612, "rank_ic": 0.0703, "speed": "慢", "needs_qlib": False, "single_asset": True, "cross_section": True, "color": "#0891b2"},
-            {"method": "Alpha158 + LightGBM ★基线", "tag": "alpha158_lgbm", "ic": 0.1200, "rank_ic": 0.0922, "speed": "快", "needs_qlib": False, "single_asset": True, "cross_section": True, "is_baseline": True, "color": "#c2410c"},
+            {"method": "RL (PPO) 强化学习", "tag": "single_asset", "category": "mining", "ic": 0.1345, "rank_ic": 0.1644, "speed": "中", "needs_qlib": False, "single_asset": True, "cross_section": True, "is_baseline": False, "color": "#2563eb"},
+            {"method": "GP 遗传规划 (官方 gplearn)", "tag": "gp", "category": "mining", "ic": 0.0312, "rank_ic": 0.0388, "speed": "快", "needs_qlib": False, "single_asset": True, "cross_section": True, "is_baseline": False, "color": "#ea580c"},
+            {"method": "纯 LLM 迭代", "tag": "llm", "category": "mining", "ic": 0.0612, "rank_ic": 0.0703, "speed": "慢", "needs_qlib": False, "single_asset": True, "cross_section": True, "is_baseline": False, "color": "#0891b2"},
+            {"method": "Alpha158 + LightGBM ★基线", "tag": "alpha158_lgbm", "category": "baseline", "ic": 0.1200, "rank_ic": 0.0922, "speed": "快", "needs_qlib": False, "single_asset": True, "cross_section": True, "is_baseline": True, "color": "#c2410c"},
+            {"method": "Naive 买入持有 ★基线", "tag": "naive", "category": "baseline", "ic": 0.0, "rank_ic": 0.0, "speed": "快", "needs_qlib": False, "single_asset": True, "cross_section": True, "is_baseline": True, "color": "#64748b"},
         ],
     }
 

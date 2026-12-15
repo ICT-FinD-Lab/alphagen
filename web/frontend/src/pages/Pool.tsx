@@ -40,7 +40,7 @@ export default function Pool() {
           <CardContent><div className="text-2xl font-bold">{pools.length}</div></CardContent>
         </Card>
         <Card>
-          <CardHeader className="flex flex-row items-center justify-between pb-2"><CardTitle className="text-sm text-muted-foreground">最佳组合 IC</CardTitle><Trophy className="h-4 w-4 text-amber-500" /></CardHeader>
+          <CardHeader className="flex flex-row items-center justify-between pb-2"><CardTitle className="text-sm text-muted-foreground">最佳指标（IC / 年化收益）</CardTitle><Trophy className="h-4 w-4 text-amber-500" /></CardHeader>
           <CardContent><div className="text-2xl font-bold text-emerald-600">{detail?.best_ic ?? "—"}</div></CardContent>
         </Card>
         <Card>
@@ -61,7 +61,7 @@ export default function Pool() {
                 <button key={p.path} onClick={() => setSelected(p.path)} className={`flex w-full items-center gap-2 rounded-md border p-2.5 text-left hover:bg-muted/50 ${selected === p.path ? "border-primary/40 bg-primary/5" : ""}`}>
                   <div className="min-w-0 flex-1">
                     <p className="truncate font-mono text-[11px] font-medium">{p.name}</p>
-                    <p className="text-[10px] text-muted-foreground">{p.size} 条 · IC {p.best_ic}</p>
+                    <p className="text-[10px] text-muted-foreground">{p.size} 条 · {p.metric_label ?? "IC"} {p.best_ic}</p>
                   </div>
                   {p.demo && <Badge variant="outline" className="text-[9px]">示例</Badge>}
                   <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />

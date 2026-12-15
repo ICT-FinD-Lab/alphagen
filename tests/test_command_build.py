@@ -23,6 +23,7 @@ MODULE_MAP = {
     "llm_only": "single_asset.all_methods",
     "gp": "single_asset.all_methods",
     "alpha158_lgbm": "single_asset.alpha158_lgbm",
+    "naive": "single_asset.naive_baseline",
 }
 
 from conftest import full_params as _full_params
@@ -88,7 +89,7 @@ def test_rank_ic_flag_is_conditional():
 
 
 def test_all_methods_dual_mode():
-    """守护：4 种算法都支持 --mode single|cross 双口径。"""
+    """守护：5 种方法都支持 --mode single|cross 双口径。"""
     for method in MODULE_MAP:
         params = _full_params()
         params.update(mode="single")

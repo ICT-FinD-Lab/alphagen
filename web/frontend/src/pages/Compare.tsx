@@ -11,6 +11,7 @@ const METHOD_META: Record<string, { full: string; desc: string; pros: string; co
   gp: { full: "遗传规划 GP (官方 gplearn)", desc: "官方 SymbolicRegressor 做符号回归：预计算时序特征→进化(pearson=IC)→表达式树翻译入池", pros: "官方实现、无需自研循环", cons: "窗口预计算固定、表达式可能冗长" },
   llm: { full: "纯 LLM 迭代", desc: "大模型迭代生成/改写因子；无 API key 时用内置启发式提案器", pros: "引入先验知识、无需外网也能跑", cons: "真实 API 慢、无 key 时表达力有限" },
   alpha158_lgbm: { full: "Alpha158 + LightGBM ★基线", desc: "158 个手工因子作特征训练 LightGBM 预测未来收益，是你需要超越的强对手", pros: "监督学习、样本外 IC 与挖掘同口径可直接比", cons: "固定因子集，非符号挖掘；训练集易过拟合" },
+  naive: { full: "Naive 买入持有 ★基线", desc: "样本外起点买入后一直不动、不预测不调仓；恒定信号 IC 恒为 0，用收益/夏普/最大回撤衡量『不折腾』的下限", pros: "零参数、最朴素，任何策略应先跑赢它", cons: "无预测能力，只能作收益下限参照，不能用 IC 比较" },
 }
 
 export default function Compare() {
@@ -61,7 +62,7 @@ export default function Compare() {
           <CardContent>
             <Table>
               <TableHeader><TableRow>
-                <TableHead>方法</TableHead><TableHead>速度</TableHead><TableHead>单标的</TableHead><TableHead>横截面</TableHead><TableHead>IC</TableHead>
+                <TableHead>方法</TableHead><TableHead>类别</TableHead><TableHead>速度</TableHead><TableHead>单标的</TableHead><TableHead>横截面</TableHead><TableHead>IC</TableHead>
               </TableRow></TableHeader>
               <TableBody>
                 {data.map((d) => (
@@ -69,10 +70,15 @@ export default function Compare() {
                     <TableCell className="text-xs font-medium">
                       <span className="mr-1.5 inline-block h-2 w-2 rounded-full" style={{ background: d.color }} />{d.method}
                     </TableCell>
+                    <TableCell>
+                      <Badge variant={d.is_baseline ? "secondary" : "info"} className="text-[10px]">
+                        {d.is_baseline ? "基线" : "挖掘"}
+                      </Badge>
+                    </TableCell>
                     <TableCell><Badge variant={d.speed === "快" ? "success" : d.speed === "慢" ? "warning" : "info"} className="text-[10px]"><Clock className="mr-1 h-3 w-3" />{d.speed}</Badge></TableCell>
                     <TableCell>{d.single_asset ? <Check className="h-4 w-4 text-emerald-500" /> : <X className="h-4 w-4 text-red-500" />}</TableCell>
                     <TableCell>{d.cross_section ? <Check className="h-4 w-4 text-emerald-500" /> : <X className="h-4 w-4 text-red-500" />}</TableCell>
-                    <TableCell className="font-mono text-xs">{d.ic}</TableCell>
+                    <TableCell className="font-mono text-xs">{d.tag === "naive" ? "— (恒定信号)" : d.ic}</TableCell>
                   </TableRow>
                 ))}
               </TableBody>
@@ -90,6 +96,9 @@ export default function Compare() {
                 <div className="flex items-center gap-2">
                   <span className="h-3 w-3 rounded-full" style={{ background: d.color }} />
                   <CardTitle className="text-sm">{meta.full}</CardTitle>
+                  <Badge variant={d.is_baseline ? "secondary" : "info"} className="ml-auto text-[10px]">
+                    {d.is_baseline ? "基线 · 对照" : "挖掘"}
+                  </Badge>
                 </div>
                 <CardDescription className="text-xs">{meta.desc}</CardDescription>
               </CardHeader>

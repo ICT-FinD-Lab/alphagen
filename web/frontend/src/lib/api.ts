@@ -127,5 +127,6 @@ export type ParamDef = {
 }
 
 export type MethodDef = {
-  key: string; name: string; tag: string; color: string; desc: string; entry: string; params: ParamDef[]
+  key: string; name: string; tag: string; category: "mining" | "baseline"
+  color: string; desc: string; entry: string; params: ParamDef[]
 }
