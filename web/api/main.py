@@ -28,6 +28,8 @@ if str(REPO_ROOT) not in sys.path:
 
 from web.api.catalog import CATALOG  # noqa: E402
 from web.api import config_store  # noqa: E402
+from web.api.runlog import StageTracer, make_trace  # noqa: E402
+from alphagen.utils.mining_log import parse_log_line  # noqa: E402
 
 # 启动时把已保存的全局配置注入环境变量，使主进程内 import 的 alphagen.config 也读到最新值
 config_store.apply_to_env()
@@ -724,6 +726,7 @@ def _run_task(task_id: str, cmd: List[str], env_overrides: Dict[str, str] = None
         )
         task["pid"] = proc.pid
         lines = []
+        entries = []  # 结构化日志条目（级别/时间戳/阶段/耗时），供前端着色
         with open(log_path, "w") as lf:
             for line in proc.stdout:
                 lf.write(line)
@@ -732,6 +735,12 @@ def _run_task(task_id: str, cmd: List[str], env_overrides: Dict[str, str] = None
                 if len(lines) > 500:
                     lines = lines[-500:]
                 task["log"] = lines[-80:]
+                # ★ 结构化解析：每行日志解析为 {level, stage, msg, ts, elapsed_ms}
+                entry = parse_log_line(line)
+                entries.append(entry)
+                if len(entries) > 500:
+                    entries = entries[-500:]
+                task["log_entries"] = entries[-80:]
                 # 解析进度: 形如 "2000/100000" 或 "num_timesteps=xxxx"
                 for token in line.replace("=", " ").split():
                     if "/" in token:
@@ -805,6 +814,27 @@ def train_status(task_id: str):
     if not task:
         raise HTTPException(404, "任务不存在")
     return task
+
+
+@app.get("/api/train/log/{task_id}")
+def train_log_download(task_id: str):
+    """下载完整任务日志（前端"一键下载 .log"用）。
+
+    task_id 由服务端生成（日期+hex），仍做纯文件名校验防路径遍历；
+    优先读内存中的 TASKS，否则从 TASKS_DIR 恢复的历史任务 JSON 兜底。
+    """
+    if not task_id or task_id in (".", "..") or "/" in task_id or "\\" in task_id:
+        raise HTTPException(400, "非法任务 ID")
+    log_path = TASKS_DIR / f"{task_id}.log"
+    if not log_path.exists() or log_path.parent.resolve() != TASKS_DIR.resolve():
+        raise HTTPException(404, "日志不存在")
+    from fastapi.responses import PlainTextResponse
+    content = log_path.read_text(encoding="utf-8", errors="replace")
+    return PlainTextResponse(
+        content,
+        media_type="text/plain; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{task_id}.log"'},
+    )
 
 
 @app.post("/api/train/stop/{task_id}")
@@ -955,6 +985,7 @@ def backtest_run(req: BacktestRequest):
     单标的简化回测（择时）：信号 = 表达式值 → 标准化 → 持仓权重。
     返回净值曲线与风险指标。
     """
+    tracer = StageTracer()
     try:
         import numpy as np
         import torch
@@ -964,17 +995,22 @@ def backtest_run(req: BacktestRequest):
         from alphagen.data.feature_type import FeatureType
 
         path = _resolve_data_path(req.data)
+        tracer.mark("resolve_data", f"data={req.data or 'demo'}")
         data = load_data(str(path), max_backtrack_days=60, max_future_days=30, device=torch.device("cpu"))
+        tracer.mark("load_data", f"n_days={data.n_days} n_stocks={data.n_stocks}")
         close_f = Feature(FeatureType.CLOSE)
         target = Ref(close_f, -1) / close_f - 1.0
         calc = TimeSeriesAlphaCalculator(data, target=target)
 
-        if req.expression.strip():
-            e = _make_parser().parse(req.expression.strip())
-            sig = calc.evaluate_alpha(e).detach().cpu().numpy().reshape(-1)
+        expr_used = req.expression.strip()
+        if expr_used:
+            e = _make_parser().parse(expr_used)
         else:
             e = Ref(close_f, 20) / close_f - 1.0
-            sig = calc.evaluate_alpha(e).detach().cpu().numpy().reshape(-1)
+            expr_used = str(e)
+        tracer.mark("parse_expression", expr_used[:120])
+        sig = calc.evaluate_alpha(e).detach().cpu().numpy().reshape(-1)
+        tracer.mark("evaluate_signal", f"signal_len={len(sig)}")
 
         ret = target.evaluate(data).detach().cpu().numpy().reshape(-1)
         n = min(len(sig), len(ret))
@@ -985,11 +1021,14 @@ def backtest_run(req: BacktestRequest):
         pos = np.tanh(np.clip(s, -z_clip, z_clip))
         pos = np.nan_to_num(pos)
         ret = np.nan_to_num(ret)
+        tracer.mark("signal_to_position", f"z_clip={z_clip} n={n}")
+
         open_cost = float(req.params.get("open_cost", 0.0015))
         close_cost = float(req.params.get("close_cost", 0.0015))
         turnover = np.abs(np.diff(np.concatenate([[0], pos])))
         cost = turnover * (open_cost + close_cost)
         strat_ret = pos * ret - cost
+        tracer.mark("apply_cost", f"open={open_cost} close={close_cost}")
 
         equity = np.cumprod(1 + strat_ret)
         bench = np.cumprod(1 + ret)
@@ -1003,22 +1042,34 @@ def backtest_run(req: BacktestRequest):
         annual_return = float(final_equity ** (ann / max(n, 1)) - 1)
         drawdown = equity / np.maximum.accumulate(equity) - 1
         max_dd = float(drawdown.min())
+        metrics = {
+            "sharpe": _fmt_num(sharpe, 3),
+            "annual_return": _fmt_num(annual_return, 4),
+            "total_return": _fmt_num(total_return, 4),
+            "max_drawdown": _fmt_num(max_dd, 4),
+            "win_rate": _fmt_num(float((strat_ret > 0).mean()), 4),
+        }
+        tracer.mark("compute_metrics", str(metrics))
+        trace = make_trace(
+            expression=expr_used, n_days=n, signal=sig, pos=pos,
+            turnover=turnover, cost=cost, strat_ret=strat_ret, metrics=metrics,
+            z_clip=z_clip, open_cost=open_cost, close_cost=close_cost, ann=ann,
+            events=tracer.dump(),
+        )
+        logs = [f"[{e['stage']}] +{e['step_ms']}ms  {e['detail']}" for e in tracer.dump()]
         step = max(1, n // 160)
         return {
             "ok": True,
             "n_days": n,
-            "metrics": {
-                "sharpe": _fmt_num(sharpe, 3),
-                "annual_return": _fmt_num(annual_return, 4),
-                "total_return": _fmt_num(total_return, 4),
-                "max_drawdown": _fmt_num(max_dd, 4),
-                "win_rate": _fmt_num(float((strat_ret > 0).mean()), 4),
-            },
+            "metrics": metrics,
             "equity": [_fmt_num(float(x), 4) for x in equity[::step]],
             "benchmark": [_fmt_num(float(x), 4) for x in bench[::step]],
+            "logs": logs,
+            "trace": trace,
         }
     except Exception as ex:
-        return {"ok": False, "error": f"{type(ex).__name__}: {ex}", "trace": traceback.format_exc()[-800:]}
+        return {"ok": False, "error": f"{type(ex).__name__}: {ex}",
+                "trace": traceback.format_exc()[-800:], "logs": [f"[ERROR] {ex}"]}
 
 
 # ===========================================================================

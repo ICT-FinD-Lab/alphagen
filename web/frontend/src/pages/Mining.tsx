@@ -1,7 +1,7 @@
 import * as React from "react"
 import {
   Play, Square, Terminal, Copy, Check, Loader2, ChevronDown, ChevronUp,
-  Info, RefreshCw, CircleDot,
+  Info, RefreshCw, CircleDot, Download,
 } from "lucide-react"
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -222,13 +222,7 @@ export default function Mining() {
                     <Button size="sm" variant="destructive" onClick={() => stop(activeTask)}><Square className="h-3.5 w-3.5" /> 停止</Button>
                   )}
                 </div>
-                <div className="mt-3 rounded-md bg-zinc-950 p-3">
-                  <ScrollArea className="h-40">
-                    <pre className="whitespace-pre-wrap font-mono text-[10px] leading-relaxed text-zinc-300">
-                      {taskDetail.log?.slice(-40).join("\n") || "等待日志输出…"}
-                    </pre>
-                  </ScrollArea>
-                </div>
+                <LogViewer detail={taskDetail} />
               </div>
             )}
             {tasks.length === 0 && !activeTask && (
@@ -253,6 +247,92 @@ export default function Mining() {
           </CardContent>
         </Card>
       </div>
+    </div>
+  )
+}
+
+// 结构化日志按级别着色：ERROR 红 / WARN 琥珀 / OK 绿 / INFO 天蓝 / RAW 灰
+export const LOG_LEVEL_STYLE: Record<string, string> = {
+  ERROR: "text-red-400",
+  WARN: "text-amber-400",
+  OK: "text-emerald-400",
+  INFO: "text-sky-300",
+  RAW: "text-zinc-400",
+}
+
+export function LogViewer({ detail }: { detail: any }) {
+  const endRef = React.useRef<HTMLDivElement>(null)
+  const [downloading, setDownloading] = React.useState(false)
+
+  // log_entries 是后端结构化条目；旧任务/兼容回退到原始 log 字符串数组
+  const entries: any[] = detail?.log_entries || []
+  const rawLines: string[] = detail?.log || []
+  const hasStructured = entries.length > 0
+
+  React.useEffect(() => {
+    const el = endRef.current as (HTMLDivElement & { scrollIntoView?: (a?: any) => void }) | null
+    if (el && typeof el.scrollIntoView === "function") el.scrollIntoView({ block: "end" })
+  }, [detail?.log_entries?.length, detail?.log?.length])
+
+  async function download() {
+    if (!detail?.id) return
+    setDownloading(true)
+    try {
+      const text = await api.trainLog(detail.id)
+      const blob = new Blob([text], { type: "text/plain;charset=utf-8" })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement("a")
+      a.href = url
+      a.download = `${detail.id}.log`
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      URL.revokeObjectURL(url)
+    } finally {
+      setDownloading(false)
+    }
+  }
+
+  return (
+    <div className="mt-3 rounded-md bg-zinc-950 p-3">
+      <div className="mb-2 flex items-center justify-between">
+        <span className="text-[10px] font-medium text-zinc-400">
+          实时日志{hasStructured ? ` · ${entries.length} 条` : ""}
+        </span>
+        <button
+          onClick={download}
+          disabled={downloading}
+          className="flex items-center gap-1 rounded bg-zinc-800 px-2 py-1 text-[10px] text-zinc-300 hover:bg-zinc-700 disabled:opacity-50"
+          title="下载完整 .log"
+        >
+          <Download className="h-3 w-3" /> {downloading ? "下载中" : "下载日志"}
+        </button>
+      </div>
+      <ScrollArea className="h-52">
+        <div className="space-y-0.5 font-mono text-[10px] leading-relaxed">
+          {hasStructured ? (
+            entries.map((e, i) => (
+              <div key={i} className="flex gap-1.5 whitespace-pre-wrap break-all">
+                {e.ts && <span className="shrink-0 text-zinc-600">{e.ts.slice(11, 23)}</span>}
+                <span className={`shrink-0 font-semibold ${LOG_LEVEL_STYLE[e.level] || "text-zinc-400"}`}>
+                  [{e.level}]
+                </span>
+                {e.stage && <span className="shrink-0 text-violet-400">[{e.stage}]</span>}
+                <span className={LOG_LEVEL_STYLE[e.level] || "text-zinc-300"}>{e.msg}</span>
+                {e.elapsed_ms != null && <span className="shrink-0 text-zinc-600">+{Math.round(e.elapsed_ms)}ms</span>}
+              </div>
+            ))
+          ) : (
+            rawLines.map((line, i) => (
+              <div key={i} className="whitespace-pre-wrap break-all text-zinc-300">{line}</div>
+            ))
+          )}
+          {!hasStructured && rawLines.length === 0 && (
+            <div className="text-zinc-500">等待日志输出…</div>
+          )}
+          <div ref={endRef} />
+        </div>
+      </ScrollArea>
     </div>
   )
 }

@@ -25,15 +25,20 @@ from web.api.config_store import schema_for_catalog
 OPERATORS: List[Dict[str, Any]] = [
     # ---- 一元 ----
     {"name": "Abs", "arity": 1, "kind": "unary", "desc": "绝对值", "enabled": True},
-    {"name": "Sign", "arity": 1, "kind": "unary", "desc": "符号函数", "enabled": False},
+    {"name": "Sign", "arity": 1, "kind": "unary", "desc": "符号函数", "enabled": True},
     {"name": "Log", "arity": 1, "kind": "unary", "desc": "自然对数", "enabled": True},
-    {"name": "CSRank", "arity": 1, "kind": "unary", "desc": "横截面排名", "enabled": False},
+    {"name": "Sqrt", "arity": 1, "kind": "unary", "desc": "平方根(对绝对值,避免负数NaN)【新】", "enabled": True},
+    {"name": "Inverse", "arity": 1, "kind": "unary", "desc": "倒数 1/x(近零置0)【新】", "enabled": True},
+    {"name": "Sin", "arity": 1, "kind": "unary", "desc": "正弦(周期性信号,弧度)【新】", "enabled": True},
+    {"name": "Cos", "arity": 1, "kind": "unary", "desc": "余弦(周期性信号,弧度)【新】", "enabled": True},
+    {"name": "CSRank", "arity": 1, "kind": "unary", "desc": "横截面排名", "enabled": True},
     # ---- 二元 ----
     {"name": "Add", "arity": 2, "kind": "binary", "desc": "相加", "enabled": True},
     {"name": "Sub", "arity": 2, "kind": "binary", "desc": "相减", "enabled": True},
     {"name": "Mul", "arity": 2, "kind": "binary", "desc": "相乘", "enabled": True},
     {"name": "Div", "arity": 2, "kind": "binary", "desc": "相除", "enabled": True},
-    {"name": "Pow", "arity": 2, "kind": "binary", "desc": "幂运算", "enabled": False},
+    {"name": "Pow", "arity": 2, "kind": "binary", "desc": "幂运算", "enabled": True},
+    {"name": "Mod", "arity": 2, "kind": "binary", "desc": "取模 lhs%rhs(近零置0)【新】", "enabled": True},
     {"name": "Greater", "arity": 2, "kind": "binary", "desc": "取两者较大 (Max)", "enabled": True},
     {"name": "Less", "arity": 2, "kind": "binary", "desc": "取两者较小 (Min)", "enabled": True},
     # ---- 滚动(带时间窗) ----
@@ -42,19 +47,22 @@ OPERATORS: List[Dict[str, Any]] = [
     {"name": "Sum", "arity": 1, "kind": "rolling", "desc": "N 日求和", "enabled": True},
     {"name": "Std", "arity": 1, "kind": "rolling", "desc": "N 日标准差", "enabled": True},
     {"name": "Var", "arity": 1, "kind": "rolling", "desc": "N 日方差", "enabled": True},
-    {"name": "Skew", "arity": 1, "kind": "rolling", "desc": "N 日偏度", "enabled": False},
-    {"name": "Kurt", "arity": 1, "kind": "rolling", "desc": "N 日峰度", "enabled": False},
+    {"name": "Skew", "arity": 1, "kind": "rolling", "desc": "N 日偏度", "enabled": True},
+    {"name": "Kurt", "arity": 1, "kind": "rolling", "desc": "N 日峰度", "enabled": True},
     {"name": "Max", "arity": 1, "kind": "rolling", "desc": "N 日最大值", "enabled": True},
     {"name": "Min", "arity": 1, "kind": "rolling", "desc": "N 日最小值", "enabled": True},
     {"name": "Med", "arity": 1, "kind": "rolling", "desc": "N 日中位数", "enabled": True},
     {"name": "Mad", "arity": 1, "kind": "rolling", "desc": "N 日平均绝对偏差", "enabled": True},
-    {"name": "Rank", "arity": 1, "kind": "rolling", "desc": "N 日时序排名", "enabled": False},
+    {"name": "Rank", "arity": 1, "kind": "rolling", "desc": "N 日时序排名", "enabled": True},
+    {"name": "ArgMax", "arity": 1, "kind": "rolling", "desc": "窗口内最大值位置(距最高点天数)【新】", "enabled": True},
+    {"name": "ArgMin", "arity": 1, "kind": "rolling", "desc": "窗口内最小值位置(距最低点天数)【新】", "enabled": True},
     {"name": "Delta", "arity": 1, "kind": "rolling", "desc": "N 日变化量", "enabled": True},
     {"name": "WMA", "arity": 1, "kind": "rolling", "desc": "加权移动平均", "enabled": True},
     {"name": "EMA", "arity": 1, "kind": "rolling", "desc": "指数移动平均", "enabled": True},
     # ---- 双序列滚动 ----
     {"name": "Cov", "arity": 2, "kind": "pair_rolling", "desc": "N 日协方差", "enabled": True},
     {"name": "Corr", "arity": 2, "kind": "pair_rolling", "desc": "N 日相关系数", "enabled": True},
+    {"name": "Beta", "arity": 2, "kind": "pair_rolling", "desc": "CAPM Beta=Cov/Var(近零置0)【新】", "enabled": True},
 ]
 
 FEATURES: List[Dict[str, Any]] = [
@@ -64,6 +72,11 @@ FEATURES: List[Dict[str, Any]] = [
     {"name": "$low", "key": "low", "desc": "最低价"},
     {"name": "$volume", "key": "volume", "desc": "成交量"},
     {"name": "$vwap", "key": "vwap", "desc": "成交量加权均价"},
+    # 本轮新增（均可由 OHLCV 派生，缺列时自动回退）
+    {"name": "$amount", "key": "amount", "desc": "成交额 close×volume【新】"},
+    {"name": "$return", "key": "return", "desc": "日收益率 pct_change【新】"},
+    {"name": "$turnover_rate", "key": "turnover_rate", "desc": "换手率(量比代理)【新】"},
+    {"name": "$adj_close", "key": "adj_close", "desc": "复权收盘价(缺列回退close)【新】"},
 ]
 
 DELTA_TIMES = [1, 5, 10, 20, 40]

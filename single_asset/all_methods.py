@@ -24,6 +24,7 @@ import time
 from typing import List
 
 from single_asset.engine import SharedContext, random_expression, mutate_expression
+from alphagen.utils.mining_log import MiningLogger
 
 
 # ---------------------------------------------------------------------------
@@ -42,8 +43,9 @@ def run_gp(ctx: SharedContext, steps: int, population_size: int,
     windows = [int(x) for x in str(feature_windows).replace(";", ",").split(",") if x.strip()]
     population_size = max(4, int(population_size))
     generations = max(1, int(steps) // population_size)
-    print(f"[gp] 官方gplearn: steps={steps} -> generations={generations} "
-          f"× pop={population_size}, windows={windows}")
+    mlog = MiningLogger(stage="gp")
+    mlog.info(f"官方gplearn: steps={steps} -> generations={generations} "
+              f"× pop={population_size}, windows={windows}", stage="gp")
     return run_gp_official(
         ctx,
         generations=generations,
@@ -122,7 +124,8 @@ def _heuristic_propose(ctx: SharedContext, pool_exprs: List[str]) -> object:
 def run_llm(ctx: SharedContext, steps: int, n_updates: int,
             n_replace: int, api_key: str, api_base: str, model: str) -> dict:
     use_api = bool(api_key and api_base)
-    print(f"[llm] {'API 模式 ' + api_base if use_api else '内置启发式模式（未配置 API key）'}")
+    mlog = MiningLogger(stage="llm")
+    mlog.info("API 模式 " + api_base if use_api else "内置启发式模式（未配置 API key）", stage="llm")
     rounds = max(1, min(n_updates, steps))
     for r in range(rounds):
         batch = []
@@ -137,12 +140,13 @@ def run_llm(ctx: SharedContext, steps: int, n_updates: int,
                     batch.append(ExpressionParser(OPERATORS).parse(s))
                     continue
                 except Exception as ex:
-                    print(f"[llm] API 调用失败，回退启发式: {str(ex)[:80]}")
+                    mlog.warn(f"API 调用失败，回退启发式: {str(ex)[:80]}", stage="llm")
             batch.append(_heuristic_propose(ctx, [str(e) for e in ctx.pool.exprs[:ctx.pool.size]]))
         for e in batch:
             ctx.evaluate(e)
         if (r + 1) % 5 == 0 or r == 0:
-            print(f"[llm] update={r+1}/{rounds} pool={ctx.pool.size} best_ic={ctx.pool.best_ic_ret:+.4f}")
+            mlog.info(f"update={r+1}/{rounds} pool={ctx.pool.size} "
+                      f"best_ic={ctx.pool.best_ic_ret:+.4f}", stage="llm")
     return ctx.result("llm")
 
 

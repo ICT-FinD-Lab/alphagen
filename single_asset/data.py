@@ -33,16 +33,47 @@ COLUMN_ALIASES = {
     "close": "close", "c": "close", "price": "close",
     "volume": "volume", "vol": "volume", "v": "volume",
     "vwap": "vwap",
+    # 本轮新增字段别名（有真实列则用真实值，缺列时自动派生，见 _derive_fields）
+    "amount": "amount", "amt": "amount", "turnover_value": "amount", "money": "amount",
+    "return": "return", "returns": "return", "ret": "return", "pct_change": "return",
+    "turnover_rate": "turnover_rate", "turnover": "turnover_rate",
+    "turnrate": "turnover_rate", "turn": "turnover_rate",
+    "adj_close": "adj_close", "adjusted_close": "adj_close",
+    "adjclose": "adj_close", "adj": "adj_close",
     # 横截面标的列别名
     "instrument": "instrument", "symbol": "instrument", "ticker": "instrument",
     "code": "instrument", "asset": "instrument",
 }
-# 单标的与横截面都必需的 OHLCV 列
+# 单标的与横截面都必需的 OHLCV 列（新增字段均为可选，缺列时派生）
 REQUIRED_OHLCV = {"open", "high", "low", "close", "volume"}
 
 
+def _derive_fields(df: pd.DataFrame) -> pd.DataFrame:
+    """为新增的可选字段派生数值列：有真实列用真实值，缺列则按 OHLCV 派生。
+
+    全部派生规则对现有纯 OHLCV 数据向后兼容——不会因为缺列而报错：
+      - amount        : close × volume（成交额近似）
+      - return        : close.pct_change()，首日填 0
+      - turnover_rate : volume / volume.rolling(20).mean()（量比代理换手率）
+      - adj_close     : 回退到 close（无复权因子时以前复权价近似）
+    """
+    if "amount" not in df.columns:
+        df["amount"] = df["close"] * df["volume"]
+    if "return" not in df.columns:
+        df["return"] = df["close"].pct_change().fillna(0.0)
+    if "turnover_rate" not in df.columns:
+        base = df["volume"].rolling(20, min_periods=1).mean().replace(0, np.nan)
+        df["turnover_rate"] = (df["volume"] / base).fillna(0.0)
+    if "adj_close" not in df.columns:
+        df["adj_close"] = df["close"]
+    # 派生列中出现 inf（如 close 前值为 0）一律置 0，避免污染因子
+    for c in ("amount", "return", "turnover_rate", "adj_close"):
+        df[c] = df[c].replace([np.inf, -np.inf], 0.0)
+    return df
+
+
 def _normalize_columns(df: pd.DataFrame) -> pd.DataFrame:
-    """统一列名为小写，并兼容常见别名。"""
+    """统一列名为小写，兼容常见别名，并派生新增字段。"""
     df = df.copy()
     df.columns = [str(c).strip().lower() for c in df.columns]
     df = df.rename(columns={c: COLUMN_ALIASES[c] for c in df.columns if c in COLUMN_ALIASES})
@@ -52,6 +83,8 @@ def _normalize_columns(df: pd.DataFrame) -> pd.DataFrame:
     # VWAP 缺失时用典型价近似（(H+L+C)/3），也可自行填真实成交额/成交量
     if "vwap" not in df.columns:
         df["vwap"] = (df["high"] + df["low"] + df["close"]) / 3.0
+    # 新增 4 个可选字段：派生或保留真实列
+    df = _derive_fields(df)
     return df
 
 
@@ -97,6 +130,8 @@ class SingleAssetData:
             FeatureType.OPEN: "open", FeatureType.CLOSE: "close",
             FeatureType.HIGH: "high", FeatureType.LOW: "low",
             FeatureType.VOLUME: "volume", FeatureType.VWAP: "vwap",
+            FeatureType.AMOUNT: "amount", FeatureType.RETURN: "return",
+            FeatureType.TURNOVER_RATE: "turnover_rate", FeatureType.ADJ_CLOSE: "adj_close",
         }
         arr = np.stack([df[col_map[f]].to_numpy(dtype=np.float32) for f in self._features], axis=1)
         # [T, F] -> [T, F, 1]（股票维固定为 1）

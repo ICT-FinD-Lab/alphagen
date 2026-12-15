@@ -26,7 +26,7 @@
 7. [强化学习「换脑子」](#7-强化学习换脑子)
 8. [Web 看板 AlphaGen Studio](#8-web-看板-alphagen-studio)
 9. [配置体系与参数生效链路](#9-配置体系与参数生效链路)
-10. [回测](#10-回测)
+10. [回测](#10-回测) — [10.1 算子/特征扩展与日志可观测性](#101-算子--特征扩展与日志可观测性)
 11. [研究存档与第三方源码清理](#11-研究存档与第三方源码清理)
 12. [依赖说明](#12-依赖说明)
 13. [文档导航](#13-文档导航)
@@ -65,7 +65,8 @@
 |---|---|---|
 | **因子 / Alpha** | 一个能用行情数据算出来的数值信号，用来预测未来涨跌。比如「20 日收益率」就是一个因子 | `alphagen/data/expression.py` |
 | **表达式树** | 把因子写成一棵运算树，例如 `Sub(Div(Ref($close,20),$close),1)` 表示「20 日前收盘价 / 今天收盘价 − 1」 | `alphagen/data/tree.py`、`parser.py` |
-| **算子（Operator）** | 树上的运算节点：`Add/Sub/Mul/Div`、`Ref/Mean/Std/Delta/Corr/EMA` 等 | `alphagen/data/expression.py`、`alphagen/config.py` |
+| **算子（Operator）** | 树上的运算节点：36 个，含 `Add/Sub/Mul/Div`、`Ref/Mean/Std/Delta/Corr/EMA` 及本轮启用的 `Sign/Pow/Skew/Kurt/Rank/CSRank` 与新增的 `Sqrt/Inverse/Sin/Cos/Mod/ArgMax/ArgMin/Beta` | `alphagen/data/expression.py`、`alphagen/config.py` |
+| **特征字段（Feature）** | 表达式可用的行情通道：10 个，OHLCV+VWAP + 本轮新增 `$amount/$return/$turnover_rate/$adj_close`（均可由 OHLCV 派生，缺列自动回退） | `alphagen/data/feature_type.py`、`single_asset/data.py` |
 | **时序 IC** | 单标的口径：把每天当样本，因子值序列与「未来收益」序列的相关系数，越高说明因子越有效 | `single_asset/calculator.py` 的 `TimeSeriesAlphaCalculator` |
 | **横截面 IC** | 多标的口径：每天对所有标的的因子值与未来收益求一次相关，再对时间平均（原版 Qlib 口径，数值已对齐） | `single_asset/calculator.py` 的 `CrossSectionAlphaCalculator` |
 | **双口径开关** | `--mode single\|cross`：所有方法共用同一套表达式/因子池/搜索逻辑，只替换 IC 计算器与数据容器 | `single_asset/engine.py`、`single_asset/panel_data.py` |
@@ -98,7 +99,7 @@ alphagen/
 │   │   └── feature_type.py    #   ★ FeatureType 枚举 + StockData 协议（鸭子类型契约，唯一真相源，零 qlib 依赖）
 │   ├── models/                #   alpha_pool / linear_alpha_pool（MseAlphaPool、MeanStdAlphaPool）
 │   ├── rl/                    #   env/core、env/wrapper（动作屏蔽）、policy（LSTM/Transformer/Decoder）
-│   └── utils/                 #   相关性（向量化 average-rank 秩 + 向量化 Pearson）、日志、随机种子、pytorch 工具、RL 线程治理(threads.py)
+│   └── utils/                 #   相关性（向量化 average-rank 秩 + 向量化 Pearson）、日志、随机种子、pytorch 工具、RL 线程治理(threads.py)、结构化挖掘日志(mining_log.py)
 ├── single_asset/              # ★ 挖掘核心（自研，主链路；single/cross 双口径）
 │   ├── data.py                #   CSV/Parquet/Feather 读取，单标的数据容器(N=1)，列名归一化(COLUMN_ALIASES 单一真相源)
 │   ├── validate.py            #   ★ 导入即校验：pandera 官方 schema 做数值/范围校验 + 双口径体检，返回 usable/errors/warnings/stats
@@ -117,11 +118,13 @@ alphagen/
 │   │   ├── main.py            #     所有 REST API（数据/表达式/训练/因子池/回测/对比/配置）
 │   │   ├── catalog.py         #     后端能力目录：把全部可调参数结构化描述给前端
 │   │   ├── config_store.py    #     运行时全局配置持久化（runtime_config.json → AG_* 环境变量）
+│   │   ├── runlog.py          #     ★ 回测执行轨迹 StageTracer + 中间量快照 make_trace
 │   │   └── demo/              #     示例数据、示例因子池、训练任务日志
 │   ├── frontend/              #   React + Vite + TypeScript + Tailwind + shadcn 前端
 │   │   ├── src/pages/         #     8 个页面：总览/数据/配置/挖掘/因子池/实验室/回测/对比
 │   │   ├── src/lib/api.test.ts #    前端单测：校验报告错误解析与透传（vitest）
 │   │   ├── src/pages/Data.test.tsx # 前端单测：校验报告展示（非法/合格数据）
+│   │   ├── src/pages/Logging.test.tsx # 前端单测：日志着色/结构化日志渲染/回测轨迹
 │   │   └── src/test/setup.ts  #     vitest 全局初始化（jsdom + jest-dom）
 │   └── start.sh               #   一键启动前后端
 ├── docs/                      # 全套中文 HTML 文档（项目分析、改造指南、教学指南、审计报告等）
@@ -149,6 +152,9 @@ alphagen/
 │   ├── test_train_stop_race.py #   白金迭代：停止训练状态竞态（stopped 不被 rc 覆盖）
 │   ├── test_restore_tasks.py  #   白金迭代：服务重启僵尸任务恢复（running→interrupted）
 │   ├── test_api_security.py   #   白金迭代：路径遍历净化 + n_days 上限 + 上传大小限制
+│   ├── test_operators_expansion.py # 算子扩展：6 启用 + 8 新增的数值正确性/解析/三处一致
+│   ├── test_feature_fields.py #   新特征字段：4 字段派生 + 真实列优先 + 10 通道端到端
+│   ├── test_logging_enhancements.py # 日志增强：结构化格式/回测轨迹/日志下载端点
 │   └── test_coverage_contract.py # 前后端全覆盖契约（AGENTS.md 第二铁律守护）
 ├── pytest.ini                 # pytest 配置（隔离损坏的第三方插件）
 ├── requirements.txt           # Python 依赖（精简后仅主链路所需，Python 3.11 可用最新版）
@@ -177,8 +183,8 @@ cd web/frontend && pnpm install && cd ../..
 **安装后先跑测试确认环境健康**（非法数据校验、参数透传、前后端覆盖契约均有自动化守护）：
 
 ```bash
-python -m pytest tests/ -q          # 后端 186 项单元测试（含边界专项 + 官方 GP/LLM/IC/scipy/pandera/Alpha158 契约 + 性能优化等价性 + RL/Transformer 性能专项 + 求值缓存/GP滚动/Alpha158向量化等价性 + 白金迭代 config/backtest/基线可见性/任务生命周期/API安全）
-cd web/frontend && pnpm test        # 前端 22 项单元测试（vitest）
+python -m pytest tests/ -q          # 后端 235 项单元测试（含边界专项 + 官方 GP/LLM/IC/scipy/pandera/Alpha158 契约 + 性能优化等价性 + RL/Transformer 性能专项 + 求值缓存/GP滚动/Alpha158向量化等价性 + 白金迭代 config/backtest/基线可见性/任务生命周期/API安全 + 算子扩展/新特征字段/日志增强）
+cd web/frontend && pnpm test        # 前端 29 项单元测试（vitest）
 ```
 
 ### 4.3 方式一：命令行挖掘（最快上手）
@@ -406,12 +412,12 @@ PYTHONPATH=. python -m single_asset.train --data <数据.csv> \
 | 配置 | `/api/config`、`/api/config/reset` | 读取 / 保存 / 重置全局配置 |
 | 表达式 | `/api/expression/parse`、`/api/expression/evaluate` | 解析、求时序 IC/ICIR/IC 序列 |
 | 数据 | `/api/data/list`、`/api/data/upload`、`/api/data/generate`、`/api/data/preview`、`/api/data/validate` | 数据管理；`upload` 不合格返回 400+报告，`validate` 对已有数据体检（`mode=auto\|single\|cross`） |
-| 训练 | `/api/train/start`、`/api/train/list`、`/api/train/status/{id}`、`/api/train/stop/{id}` | 异步子进程训练 + 进度日志（支持 `dry_run` 查看命令） |
+| 训练 | `/api/train/start`、`/api/train/list`、`/api/train/status/{id}`、`/api/train/stop/{id}`、`/api/train/log/{id}` | 异步子进程训练 + 结构化进度日志（含 `log_entries` 级别/时间戳/阶段/耗时）+ `dry_run` 查看命令 + 一键下载完整 `.log` |
 | 因子池 | `/api/pool/list`、`/api/pool/detail` | 因子池列表与明细 |
-| 回测 | `/api/backtest/run` | 单标的择时回测 |
+| 回测 | `/api/backtest/run` | 单标的择时回测；返回中附 `logs`（各阶段耗时）与 `trace`（信号/仓位/成本/指标中间量快照） |
 | 对比 | `/api/methods/compare` | 方法对比 |
 
-> 设计要点：训练任务在**独立子进程**中运行，后端用线程实时读日志、解析进度；失败时从日志尾部提取真正的异常行，而不是无用的「exit code」。前端的全部表单项由 `catalog.py` 驱动，后端新增参数会自动出现在前端。
+> 设计要点：训练任务在**独立子进程**中运行，后端用线程实时读日志、解析进度；子进程用 `MiningLogger` 打结构化里程碑（`[时间戳] [级别] [阶段] 消息 (+耗时ms)`），后端解析为 `log_entries` 供前端按级别着色；失败时从日志尾部提取真正的异常行，而不是无用的「exit code」。回测不再是黑盒——`StageTracer` 记录加载/求值/映射/成本/指标各阶段耗时，`trace` 给出可 JSON 化的中间量诊断。前端的全部表单项由 `catalog.py` 驱动，后端新增参数会自动出现在前端。
 
 ---
 
@@ -444,6 +450,34 @@ PYTHONPATH=. python -m single_asset.train --data <数据.csv> \
 1. **Web 看板 / 单标的择时**（`web/api/main.py` 的 `/api/backtest/run`）：信号 = 表达式值 → z-score 截断 → tanh 映射成 [-1,1] 仓位 → 扣双边手续费 → 输出净值曲线、夏普、年化收益、最大回撤、胜率。适合单标的快速验证。
 
 > 注：原实验性 Qlib 多股票回测（`backtest.py` + `alphagen/trade/`）依赖本地全市场 Qlib 二进制数据与冒牌 qlib 包，已在源码精简中彻底删除，不再提供。
+
+### 10.1 算子 / 特征扩展与日志可观测性
+
+本轮在系统各扩展点上做了两组增强，全部守三条铁律（测试 + 前端覆盖 + 文档同步）。
+
+**（一）算子：36 个全部默认启用**
+
+- 启用此前已实现但未默认启用的 6 个：`Sign / Pow / Skew / Kurt / Rank / CSRank`。
+- 新增 8 个（均带数值安全兜底，近零/负数不产生 NaN/inf）：
+  - 一元 `Sqrt`（对绝对值开方）、`Inverse`（倒数，近零置 0）、`Sin` / `Cos`（周期性，弧度输入）；
+  - 二元 `Mod`（取模，rhs 近零置 0）；
+  - 滚动 `ArgMax` / `ArgMin`（窗口内极值位置，刻画「距最高/最低点天数」）；
+  - 双序列 `Beta`（CAPM `Cov/Var`，Var 近零置 0）。
+- 三处真相源逐项一致：`expression.Operators`、`config._DEFAULT_OPERATORS`/`OPERATORS`、`config_store.OPERATORS` 默认、`catalog.OPERATORS`（前端 Settings 的启用集合）。新算子可直接在表达式实验室/回测中用前缀表达式书写，如 `ArgMax($close,20)`、`Beta($close,$volume,20)`。
+
+**（二）特征字段：10 个通道（OHLCV+VWAP + 4 新字段）**
+
+- 新增 `$amount`（成交额 close×volume）、`$return`（日收益率 pct_change）、`$turnover_rate`（换手率，缺列时用 volume/MA(volume,20) 量比代理）、`$adj_close`（复权价，缺列回退 close）。
+- **全部可由 OHLCV 派生**：只有 5 个 OHLCV 列的老数据照样能挖，不会因为缺列报错；CSV 提供了真实列（含 `amount/amt`、`turnrate`、`adjclose` 等别名）则优先用真实值。
+- `FeatureType` 0..5 数值保持原样向后兼容，6..9 为新字段；数据张量通道从 6 扩到 10，parser/`Feature.evaluate`/RL 动作空间均已同步（`SIZE_FEATURE = len(FeatureType)` 自动适配）。
+
+**（三）日志可观测性：回测轨迹 + 前端增强 + 挖掘结构化**
+
+| 能力 | 后端 | 前端 |
+|---|---|---|
+| 回测轨迹 | `/api/backtest/run` 返回 `logs`（各阶段耗时）+ `trace`（信号/仓位/换手/成本/指标快照），由 `web/api/runlog.py` 的 `StageTracer` 打点 | 回测页「执行轨迹与诊断」卡片展示阶段耗时与中间量，回测不再是黑盒 |
+| 挖掘结构化 | 子进程 `MiningLogger` 输出 `[时间戳] [级别] [阶段] 消息 (+耗时ms)`；`_run_task` 解析成 `log_entries`（INFO/OK/WARN/ERROR/RAW） | 挖掘页按级别着色、显示全量可滚动、自动滚到底部，关键里程碑（每轮 OOS IC/池大小）打点可见 |
+| 日志下载 | `GET /api/train/log/{id}` 返回完整 `.log`（含路径遍历防护） | 挖掘页「下载完整日志」按钮，浏览器保存 `.log` 文件 |
 
 ---
 
@@ -563,8 +597,8 @@ PYTHONPATH=. python -m single_asset.train --data <数据.csv> \
 
 | 层面 | 框架 | 运行命令 | 覆盖范围 |
 |---|---|---|---|
-| 后端 | pytest + FastAPI TestClient | `python -m pytest tests/ -q` | 186 项：数据校验全部边界（缺列/非数值/负价格/行数不足/恒定价/标的不足/面板稀疏/日期异常）+ 边界专项 23 项（inf/NaN/空数据/单行/大小写列名/零成交量/MIN_ROWS 与 RECOMMENDED_ROWS 精确阈值/横截面日期阈值/数据容器构造期抛错/404/日期越界回退/缺省参数）、官方 gplearn GP 引擎专项（表达式树翻译/非法输入拒绝/预计算特征/single+cross 端到端）、官方 openai SDK 专项（SDK 调用路径/base_url 归一化/响应解析/空响应拒绝）、性能优化等价性 4 项（坐标下降全局最优 + 向量化秩次与 scipy 逐元素一致）、RL 性能专项 12 项（线程数决策/幂等 + 动作掩码缓存正确性 + save_freq 保存频率）、Transformer 专项 11 项（padding 裁剪逐元素等价 + masked 池化忽略 padding + 两模式输出差异 + 工厂装配 pool_mode + 全 padding/满长边界）、求值缓存专项 7 项（开关数值一致 + 命中不重算 + clone 隔离 + 淘汰重算 + 单标的/横截面）、GP 滚动向量化 11 项（sliding_window_view 与逐行循环逐元素一致含 NaN）、Alpha158 向量化 6 项（5 个滚动算子等价 + 边界 + 158 因子完整）、白金迭代 config/backtest 7 项（config GET/POST/reset 三端点 + 未知键过滤 + monkeypatch 隔离写盘 + backtest 自定义表达式/成本参数/负净值不复现复数）、基线可见性 4 项（强基线 alpha158_lgbm_*.json 入池列表 + oos_ic 映射 + top_features 降级展示 + 去重）、任务生命周期 7 项（stop 竞态：SIGTERM 后保持 stopped 不被 rc 覆盖 + 进程已退出容错 + 正常完成仍 done；重启恢复：running/queued→interrupted + 终态保留 + 损坏文件跳过）、API 安全 5 项（generate 相对/绝对路径遍历净化 + n_days 上限 422 + 超限上传 413 且不落盘）、列名别名归一化、上传 400 拦截且不落盘、校验端点三模式、命令构建与参数真实消费、脚本 flag 接受度、4 算法范围与双口径契约 |
-| 前端 | vitest + jsdom + testing-library | `cd web/frontend && pnpm test` | 22 项：API 校验报告结构化错误解析（含上传被拒 report 透传、detail 为纯字符串、非 JSON body、report=null、业务失败 ok:false）、validateData 路径编码、校验报告卡片对非法/合格数据的展示与展开、ModeBlock 单口径边界（无问题/stats 缺失/未知 recommend/超多统计项截断为 8） |
+| 后端 | pytest + FastAPI TestClient | `python -m pytest tests/ -q` | 235 项：数据校验全部边界（缺列/非数值/负价格/行数不足/恒定价/标的不足/面板稀疏/日期异常）+ 边界专项 23 项（inf/NaN/空数据/单行/大小写列名/零成交量/MIN_ROWS 与 RECOMMENDED_ROWS 精确阈值/横截面日期阈值/数据容器构造期抛错/404/日期越界回退/缺省参数）、官方 gplearn GP 引擎专项（表达式树翻译/非法输入拒绝/预计算特征/single+cross 端到端）、官方 openai SDK 专项（SDK 调用路径/base_url 归一化/响应解析/空响应拒绝）、性能优化等价性 4 项（坐标下降全局最优 + 向量化秩次与 scipy 逐元素一致）、RL 性能专项 12 项（线程数决策/幂等 + 动作掩码缓存正确性 + save_freq 保存频率）、Transformer 专项 11 项（padding 裁剪逐元素等价 + masked 池化忽略 padding + 两模式输出差异 + 工厂装配 pool_mode + 全 padding/满长边界）、求值缓存专项 7 项（开关数值一致 + 命中不重算 + clone 隔离 + 淘汰重算 + 单标的/横截面）、GP 滚动向量化 11 项（sliding_window_view 与逐行循环逐元素一致含 NaN）、Alpha158 向量化 6 项（5 个滚动算子等价 + 边界 + 158 因子完整）、白金迭代 config/backtest 7 项（config GET/POST/reset 三端点 + 未知键过滤 + monkeypatch 隔离写盘 + backtest 自定义表达式/成本参数/负净值不复现复数）、基线可见性 4 项（强基线 alpha158_lgbm_*.json 入池列表 + oos_ic 映射 + top_features 降级展示 + 去重）、任务生命周期 7 项（stop 竞态：SIGTERM 后保持 stopped 不被 rc 覆盖 + 进程已退出容错 + 正常完成仍 done；重启恢复：running/queued→interrupted + 终态保留 + 损坏文件跳过）、API 安全 5 项（generate 相对/绝对路径遍历净化 + n_days 上限 422 + 超限上传 413 且不落盘）、列名别名归一化、上传 400 拦截且不落盘、校验端点三模式、命令构建与参数真实消费、脚本 flag 接受度、算子扩展 24 项（6 启用+8 新增算子数值等价/近零边界 + 解析链路 + expression/config/catalog 三处一致）、新特征字段 11 项（4 字段 OHLCV 派生 + 真实列优先 + 别名归一化 + 单标的/横截面 10 通道 + 表达式求值 + catalog 一致）、日志增强 14 项（结构化日志 format/parse 互逆 + RAW 兜底 + StageTracer + 回测 logs/trace 端点 + 日志下载路径安全）、4 算法范围与双口径契约 |
+| 前端 | vitest + jsdom + testing-library | `cd web/frontend && pnpm test` | 29 项：API 校验报告结构化错误解析（含上传被拒 report 透传、detail 为纯字符串、非 JSON body、report=null、业务失败 ok:false）、validateData 路径编码、校验报告卡片对非法/合格数据的展示与展开、ModeBlock 单口径边界（无问题/stats 缺失/未知 recommend/超多统计项截断为 8）、日志增强 7 项（5 级别着色映射 + LogViewer 结构化/原始回退/空日志 + BacktestTrace 阶段耗时与中间量展示） |
 
 **关键守护点**：
 

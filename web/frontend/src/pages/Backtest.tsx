@@ -135,6 +135,7 @@ export default function Backtest() {
                 </div>
               </CardContent>
             </Card>
+            <BacktestTrace result={result} />
           </>
         ) : result && !result.ok ? (
           <Card><CardContent className="pt-6"><div className="rounded-md bg-red-50 p-3 text-xs text-red-700">{result.error}</div></CardContent></Card>
@@ -157,6 +158,78 @@ function Metric({ title, value, icon: Icon, color }: any) {
     <Card>
       <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-1"><CardTitle className="text-[11px] text-muted-foreground">{title}</CardTitle><Icon className="h-3.5 w-3.5" style={{ color }} /></CardHeader>
       <CardContent><div className="text-lg font-bold" style={{ color }}>{value ?? "—"}</div></CardContent>
+    </Card>
+  )
+}
+
+/** 回测执行轨迹：阶段耗时 + 关键中间量快照，让回测不再是黑盒。 */
+export function BacktestTrace({ result }: { result: any }) {
+  const trace = result?.trace
+  const logs: string[] = result?.logs || []
+  if (!trace && logs.length === 0) return null
+
+  const statRow = (label: string, s: any) => (
+    <div className="flex items-center justify-between gap-2">
+      <span className="text-muted-foreground">{label}</span>
+      <span className="font-mono">
+        {s ? `min ${s.min} · max ${s.max} · μ ${s.mean} · σ ${s.std}` : "—"}
+      </span>
+    </div>
+  )
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-base">执行轨迹与诊断</CardTitle>
+        <CardDescription>各阶段耗时与信号/成本中间量，便于核对回测过程</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {logs.length > 0 && (
+          <div className="rounded-md bg-zinc-950 p-3 font-mono text-[10px] leading-relaxed text-zinc-300">
+            {logs.map((line, i) => <div key={i} className="whitespace-pre-wrap break-all">{line}</div>)}
+          </div>
+        )}
+        {trace && (
+          <div className="grid gap-3 md:grid-cols-2">
+            <div className="space-y-1.5 rounded-lg border p-3 text-[11px]">
+              <p className="mb-1 font-semibold">信号与仓位</p>
+              {statRow("信号 signal", trace.signal)}
+              {statRow("仓位 position", trace.position)}
+              {statRow("策略收益", trace.strategy_return)}
+            </div>
+            <div className="space-y-1.5 rounded-lg border p-3 text-[11px]">
+              <p className="mb-1 font-semibold">成本与换手</p>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-muted-foreground">换手 turnover</span>
+                <span className="font-mono">μ {trace.turnover?.mean} · Σ {trace.turnover?.sum}</span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-muted-foreground">成本 cost</span>
+                <span className="font-mono">μ {trace.cost?.mean} · Σ {trace.cost?.sum}</span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-muted-foreground">交易日</span>
+                <span className="font-mono">{trace.n_days}</span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-muted-foreground">表达式</span>
+                <span className="truncate font-mono" title={trace.expression}>{trace.expression}</span>
+              </div>
+            </div>
+          </div>
+        )}
+        {trace?.events?.length > 0 && (
+          <div className="space-y-1 text-[11px]">
+            <p className="mb-1 font-semibold">阶段耗时</p>
+            {trace.events.map((e: any, i: number) => (
+              <div key={i} className="flex items-center justify-between rounded bg-muted/40 px-2 py-1">
+                <span className="font-mono text-muted-foreground">{e.stage}</span>
+                <span className="font-mono">累计 {e.ms}ms · 本步 {e.step_ms}ms</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </CardContent>
     </Card>
   )
 }

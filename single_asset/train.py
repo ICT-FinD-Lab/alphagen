@@ -29,6 +29,7 @@ from alphagen.rl.env.wrapper import AlphaEnv
 from alphagen.rl.env.core import AlphaEnvCore
 from alphagen.rl.policy import build_features_extractor, POLICY_NETWORKS
 from alphagen.utils import reseed_everything, configure_threads
+from alphagen.utils.mining_log import MiningLogger
 
 from single_asset.data import load_data
 from single_asset.panel_data import load_panel
@@ -39,12 +40,13 @@ class EvalCallback(BaseCallback):
     """每个 rollout 结束：在样本外时间段上评估组合时序 IC，并保存 checkpoint。"""
 
     def __init__(self, save_path: str, test_calculators: list, verbose: int = 1,
-                 save_freq: int = 1):
+                 save_freq: int = 1, mlog=None):
         super().__init__(verbose)
         self.save_path = save_path
         self.test_calculators = test_calculators
         self.save_freq = max(1, int(save_freq))  # 每 N 个 rollout 存一次完整模型
         self._rollout_cnt = 0
+        self.mlog = mlog  # 可选：结构化里程碑日志发射器
         os.makedirs(save_path, exist_ok=True)
 
     def _on_step(self) -> bool:
@@ -58,6 +60,13 @@ class EvalCallback(BaseCallback):
             ic, ric = pool.test_ensemble(c)
             self.logger.record(f"oos/ic_{i}", ic)
             self.logger.record(f"oos/rank_ic_{i}", ric)
+            if self.mlog is not None:
+                self.mlog.info(
+                    f"rollout={self._rollout_cnt + 1} steps={self.num_timesteps} "
+                    f"oos_ic_{i}={float(ic):+.4f} oos_rank_ic_{i}={float(ric):+.4f} "
+                    f"pool_size={pool.size}",
+                    stage="eval",
+                )
 
         self._rollout_cnt += 1
         # 因子池 JSON 很轻（几 KB），每个 rollout 都写，保留完整快照；
@@ -139,7 +148,8 @@ def run(
     policy_key = (policy or "lstm").lower()
     if policy_key not in POLICY_NETWORKS:
         raise ValueError(f"未知策略网络 {policy!r}，可选: {list(POLICY_NETWORKS.keys())}")
-    print(f"[policy] 使用策略网络: {policy_key} — {POLICY_NETWORKS[policy_key]['desc']}")
+    mlog = MiningLogger(stage="rl")
+    mlog.info(f"使用策略网络: {policy_key} — {POLICY_NETWORKS[policy_key]['desc']}", stage="policy")
     data_path = data or csv
     if not data_path:
         raise ValueError("请用 --data（或旧的 --csv）指定数据文件路径。")
@@ -165,8 +175,8 @@ def run(
         cut = max(20, int(data_all.n_days * 0.8))
         cut = min(cut, data_all.n_days - 5)
         train_data, oos_data = data_all[:cut], data_all[cut:]
-        print(f"[data] 日期切分越界，回退 80/20：训练 {train_data.n_days} / 样本外 {oos_data.n_days}")
-    print(f"[data] mode={mode_key} · 标的数={data_all.n_stocks} · 训练 {train_data.n_days} 天 / 样本外 {oos_data.n_days} 天")
+        mlog.warn(f"日期切分越界，回退 80/20：训练 {train_data.n_days} / 样本外 {oos_data.n_days}", stage="data")
+    mlog.info(f"mode={mode_key} · 标的数={data_all.n_stocks} · 训练 {train_data.n_days} 天 / 样本外 {oos_data.n_days} 天", stage="data")
 
     close = Feature(FeatureType.CLOSE)
     # ★ 关键：target = 未来 h 根 K 线的收益。负 delta 表示前视。两种口径共用同一目标。
@@ -187,7 +197,7 @@ def run(
     pool_cls = {"mse": MseAlphaPool, "mean_std": MeanStdAlphaPool}.get(pool_key)
     if pool_cls is None:
         raise ValueError(f"未知因子池类型 {pool_type!r}，可选: mse / mean_std")
-    print(f"[pool] 使用因子池: {pool_key} ({pool_cls.__name__}), l1_alpha={l1_alpha}")
+    mlog.info(f"使用因子池: {pool_key} ({pool_cls.__name__}), l1_alpha={l1_alpha}", stage="pool")
     pool = pool_cls(
         capacity=pool_capacity,
         calculator=calc_train,
@@ -199,7 +209,7 @@ def run(
 
     ts = datetime.now().strftime("%Y%m%d%H%M%S")
     save_path = f"{save_dir.rstrip('/')}/{ts}"
-    callback = EvalCallback(save_path, [calc_oos], save_freq=save_freq)
+    callback = EvalCallback(save_path, [calc_oos], save_freq=save_freq, mlog=mlog)
 
     # ★ 换脑子：按 policy 名称装配特征提取器（lstm / transformer / decoder）
     policy_kwargs = build_features_extractor(
@@ -213,7 +223,7 @@ def run(
         device=dev, verbose=1,
     )
     model.learn(total_timesteps=steps, callback=callback)
-    print(f"[done] 因子池已保存到 {save_path}")
+    mlog.ok(f"因子池已保存到 {save_path}", stage="done")
 
 
 # ---------------------------------------------------------------------------

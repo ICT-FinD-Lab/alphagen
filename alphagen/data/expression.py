@@ -309,6 +309,29 @@ class Log(UnaryOperator):
     def _apply(self, operand: Tensor) -> Tensor: return operand.log()
 
 
+class Sqrt(UnaryOperator):
+    """平方根：对绝对值开方，避免负数/负因子值产生 NaN。"""
+    def _apply(self, operand: Tensor) -> Tensor: return operand.abs().sqrt()
+
+
+class Inverse(UnaryOperator):
+    """倒数 1/x：|x|<1e-6 时置 0，避免除零导致 inf 污染 IC。"""
+    def _apply(self, operand: Tensor) -> Tensor:
+        almost_zero = operand.abs() < 1e-6
+        safe = torch.where(almost_zero, torch.ones_like(operand), operand)
+        return torch.where(almost_zero, torch.zeros_like(operand), 1.0 / safe)
+
+
+class Sin(UnaryOperator):
+    """正弦：捕捉周期性（如星期/月份效应），输入为弧度。"""
+    def _apply(self, operand: Tensor) -> Tensor: return operand.sin()
+
+
+class Cos(UnaryOperator):
+    """余弦：与 Sin 配套捕捉周期性，输入为弧度。"""
+    def _apply(self, operand: Tensor) -> Tensor: return operand.cos()
+
+
 class CSRank(UnaryOperator):
     def _apply(self, operand: Tensor) -> Tensor:
         nan_mask = operand.isnan()
@@ -336,6 +359,14 @@ class Div(BinaryOperator):
 
 class Pow(BinaryOperator):
     def _apply(self, lhs: Tensor, rhs: Tensor) -> Tensor: return lhs ** rhs
+
+
+class Mod(BinaryOperator):
+    """取模 lhs % rhs：rhs 接近 0 时置 0，避免 NaN/inf。"""
+    def _apply(self, lhs: Tensor, rhs: Tensor) -> Tensor:
+        almost_zero = rhs.abs() < 1e-6
+        safe = torch.where(almost_zero, torch.ones_like(rhs), rhs)
+        return torch.where(almost_zero, torch.zeros_like(lhs), torch.fmod(lhs, safe))
 
 
 class Greater(BinaryOperator):
@@ -424,6 +455,18 @@ class Rank(RollingOperator):
         return result
 
 
+class ArgMax(RollingOperator):
+    """窗口内最大值相对位置 (0..W-1)：用于「距最高点天数」类信号。"""
+    def _apply(self, operand: Tensor) -> Tensor:
+        return operand.argmax(dim=-1).to(operand.dtype)
+
+
+class ArgMin(RollingOperator):
+    """窗口内最小值相对位置 (0..W-1)：用于「距最低点天数」类信号。"""
+    def _apply(self, operand: Tensor) -> Tensor:
+        return operand.argmin(dim=-1).to(operand.dtype)
+
+
 class Delta(RollingOperator):
     # Delta is not *really* a rolling operator, in that other rolling operators
     # deal with the values in (-dt, 0], while Delta only deal with the values
@@ -479,14 +522,26 @@ class Corr(PairRollingOperator):
         return ncov / stdmul
 
 
+class Beta(PairRollingOperator):
+    """CAPM Beta = Cov(lhs,rhs) / Var(rhs)；Var 过小时置 0。"""
+    def _apply(self, lhs: Tensor, rhs: Tensor) -> Tensor:
+        clhs = lhs - lhs.mean(dim=-1, keepdim=True)
+        crhs = rhs - rhs.mean(dim=-1, keepdim=True)
+        ncov = (clhs * crhs).sum(dim=-1)
+        nvar = (crhs ** 2).sum(dim=-1)
+        almost_zero = nvar < 1e-6
+        safe = torch.where(almost_zero, torch.ones_like(nvar), nvar)
+        return torch.where(almost_zero, torch.zeros_like(ncov), ncov / safe)
+
+
 Operators: List[Type[Operator]] = [
     # Unary
-    Abs, Sign, Log, CSRank,
+    Abs, Sign, Log, Sqrt, Inverse, Sin, Cos, CSRank,
     # Binary
-    Add, Sub, Mul, Div, Pow, Greater, Less,
+    Add, Sub, Mul, Div, Pow, Mod, Greater, Less,
     # Rolling
     Ref, Mean, Sum, Std, Var, Skew, Kurt, Max, Min,
-    Med, Mad, Rank, Delta, WMA, EMA,
+    Med, Mad, Rank, ArgMax, ArgMin, Delta, WMA, EMA,
     # Pair rolling
-    Cov, Corr
+    Cov, Corr, Beta,
 ]

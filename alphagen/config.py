@@ -48,25 +48,24 @@ MAX_EXPR_LENGTH = _get_int("AG_MAX_EXPR_LENGTH", 15)
 MAX_EPISODE_LENGTH = _get_int("AG_MAX_EPISODE_LENGTH", 256)
 
 _DEFAULT_OPERATORS: List[Type[Operator]] = [
-    # Unary
-    Abs,  # Sign,
-    Log,
-    # Binary
-    Add, Sub, Mul, Div, Greater, Less,
-    # Rolling
-    Ref, Mean, Sum, Std, Var,  # Skew, Kurt,
-    Max, Min,
-    Med, Mad,  # Rank,
-    Delta, WMA, EMA,
-    # Pair rolling
-    Cov, Corr,
+    # Unary（本轮启用：Sign/CSRank + 新增 Sqrt/Inverse/Sin/Cos）
+    Abs, Sign, Log, Sqrt, Inverse, Sin, Cos, CSRank,
+    # Binary（本轮启用：Pow + 新增 Mod）
+    Add, Sub, Mul, Div, Pow, Mod, Greater, Less,
+    # Rolling（本轮启用：Skew/Kurt/Rank + 新增 ArgMax/ArgMin）
+    Ref, Mean, Sum, Std, Var, Skew, Kurt,
+    Max, Min, Med, Mad, Rank, ArgMax, ArgMin, Delta, WMA, EMA,
+    # Pair rolling（本轮新增 Beta）
+    Cov, Corr, Beta,
 ]
 # 算子名 -> 类 的映射，用于按环境变量 AG_OPERATORS 构造算子集合
+# 与 expression.Operators 全集保持逐项一致，保证前端可勾选任一算子。
 _OPERATOR_BY_NAME = {cls.__name__: cls for cls in [
-    Abs, Sign, Log, CSRank,
-    Add, Sub, Mul, Div, Pow, Greater, Less,
-    Ref, Mean, Sum, Std, Var, Skew, Kurt, Max, Min, Med, Mad, Rank, Delta, WMA, EMA,
-    Cov, Corr,
+    Abs, Sign, Log, Sqrt, Inverse, Sin, Cos, CSRank,
+    Add, Sub, Mul, Div, Pow, Mod, Greater, Less,
+    Ref, Mean, Sum, Std, Var, Skew, Kurt, Max, Min, Med, Mad, Rank,
+    ArgMax, ArgMin, Delta, WMA, EMA,
+    Cov, Corr, Beta,
 ]}
 
 

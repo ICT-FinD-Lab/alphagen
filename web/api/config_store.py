@@ -40,10 +40,15 @@ SCHEMA: Dict[str, Dict[str, Any]] = {
     },
     "OPERATORS": {
         "type": "str_list",
-        "default": ["Abs", "Log", "Add", "Sub", "Mul", "Div", "Greater", "Less",
-                    "Ref", "Mean", "Sum", "Std", "Var", "Max", "Min", "Med", "Mad",
-                    "Delta", "WMA", "EMA", "Cov", "Corr"],
-        "env": "AG_OPERATORS", "desc": "启用算子集合（影响动作空间，重启训练生效）。",
+        # 全集 36 个算子全部默认启用：原 6 个已实现的(Sign/Pow/Skew/Kurt/Rank/CSRank)
+        # + 本轮新增 8 个(Sqrt/Inverse/Sin/Cos/Mod/ArgMax/ArgMin/Beta)。
+        # 顺序与 config._DEFAULT_OPERATORS / expression.Operators 一致。
+        "default": ["Abs", "Sign", "Log", "Sqrt", "Inverse", "Sin", "Cos", "CSRank",
+                    "Add", "Sub", "Mul", "Div", "Pow", "Mod", "Greater", "Less",
+                    "Ref", "Mean", "Sum", "Std", "Var", "Skew", "Kurt", "Max", "Min",
+                    "Med", "Mad", "Rank", "ArgMax", "ArgMin", "Delta", "WMA", "EMA",
+                    "Cov", "Corr", "Beta"],
+        "env": "AG_OPERATORS", "desc": "启用算子集合（影响动作空间，重启训练生效）。全集36个默认全开。",
     },
 }
 

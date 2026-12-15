@@ -74,6 +74,12 @@ export const api = {
   trainList: () => req("/api/train/list"),
   trainStatus: (id: string) => req(`/api/train/status/${id}`),
   trainStop: (id: string) => req(`/api/train/stop/${id}`, { method: "POST" }),
+  // 完整日志下载：返回 text/plain，用 blob 触发浏览器保存（不复用 req 的 JSON 解析）
+  trainLog: async (id: string): Promise<string> => {
+    const res = await fetch(`${BASE}/api/train/log/${encodeURIComponent(id)}`)
+    if (!res.ok) throw new Error(`日志下载失败: HTTP ${res.status}`)
+    return res.text()
+  },
 
   poolList: () => req("/api/pool/list"),
   poolDetail: (path: string) => req(`/api/pool/detail?path=${encodeURIComponent(path)}`),

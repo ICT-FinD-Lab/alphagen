@@ -80,6 +80,8 @@ class PanelData:
             FeatureType.OPEN: "open", FeatureType.CLOSE: "close",
             FeatureType.HIGH: "high", FeatureType.LOW: "low",
             FeatureType.VOLUME: "volume", FeatureType.VWAP: "vwap",
+            FeatureType.AMOUNT: "amount", FeatureType.RETURN: "return",
+            FeatureType.TURNOVER_RATE: "turnover_rate", FeatureType.ADJ_CLOSE: "adj_close",
         }
         # [T, F, N]，缺失 (date,instrument) 用 NaN；reindex 保证交易日历对齐
         arr = np.full((T, len(self._features), N), np.nan, dtype=np.float32)
