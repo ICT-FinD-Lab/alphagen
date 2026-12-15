@@ -77,6 +77,8 @@ FEATURES: List[Dict[str, Any]] = [
     {"name": "$return", "key": "return", "desc": "日收益率 pct_change【新】"},
     {"name": "$turnover_rate", "key": "turnover_rate", "desc": "换手率(量比代理)【新】"},
     {"name": "$adj_close", "key": "adj_close", "desc": "复权收盘价(缺列回退close)【新】"},
+    # 真实波幅 TR：无窗口点级派生，ATR(N) = Mean/Ema($tr,N) 由滚动算子按前端指定窗口组合
+    {"name": "$tr", "key": "tr", "desc": "真实波幅 max(H-L,|H-C₋₁|,|L-C₋₁|)，配 Mean/Ema 得任意窗口 ATR【新】"},
 ]
 
 DELTA_TIMES = [1, 5, 10, 20, 40]
@@ -400,6 +402,10 @@ EXPRESSION_PRESETS = [
     {"name": "均线偏离", "expr": "Sub(Div($close,Mean($close,10)),1)"},
     {"name": "EMA 动量", "expr": "Sub(Div(EMA($close,10),EMA($close,30)),1)"},
     {"name": "振幅", "expr": "Div(Sub($high,$low),$close)"},
+    # ATR 系列：$tr 是点级真实波幅，窗口由滚动算子 N 前端自由指定（非焊死数据列）
+    {"name": "ATR-14 (真实波幅均值)", "expr": "Mean($tr,14)"},
+    {"name": "ATR-EMA-14", "expr": "Ema($tr,14)"},
+    {"name": "波动率调整动量", "expr": "Div(Sub($close,Ref($close,20)),Mean($tr,20))"},
 ]
 
 CATALOG = {

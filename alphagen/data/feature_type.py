@@ -4,8 +4,9 @@
 项目已移除冒牌 qlib 依赖，数据底座改为 single_asset 的鸭子类型容器
 （SingleAssetData / PanelData）。本模块把主链路真正需要的两样东西独立出来：
 
-- FeatureType：10 个行情特征枚举。0..5 数值与原定义完全一致（OHLCV+VWAP，向后兼容），
-  6..9 为本轮新增且均可由 OHLCV 派生（成交额/收益率/换手率代理/复权价），
+- FeatureType：11 个行情特征枚举。0..5 数值与原定义完全一致（OHLCV+VWAP，向后兼容），
+  6..9 为派生字段（成交额/收益率/换手率代理/复权价），10 为真实波幅 TR（无窗口派生，
+  供 Mean/Ema 等滚动算子组合出任意窗口 ATR），全部可由 OHLCV 派生，
   供表达式引擎、token、GP、Alpha158、Web 共用，是整个项目唯一的真相源。
 - StockData：一个 typing.Protocol，仅用于 expression.py 的函数签名类型注解。
   运行时不做 isinstance 检查，因此任何提供同名属性的容器（单标的/横截面）
@@ -32,6 +33,9 @@ class FeatureType(IntEnum):
     - RETURN        : 日收益率 close[t]/close[t-1]-1（首日 0）
     - TURNOVER_RATE : 换手率；有 turnover_rate 列用真实值，否则量比 volume/MA(volume,20)
     - ADJ_CLOSE     : 复权收盘价；有 adj_close 列用真实值，否则回退 close
+    - TR            : 真实波幅 max(H-L, |H-C_prev|, |L-C_prev|)，首行退化为 H-L。
+      无窗口参数（点级派生），ATR(N) 由 Mean/Ema($tr,N) 等滚动算子组合得到，
+      这样窗口可由前端/表达式自由指定，而非焊死在数据列里。
     """
 
     OPEN = 0
@@ -44,6 +48,7 @@ class FeatureType(IntEnum):
     RETURN = 7
     TURNOVER_RATE = 8
     ADJ_CLOSE = 9
+    TR = 10
 
 
 @runtime_checkable

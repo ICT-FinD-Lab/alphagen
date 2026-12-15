@@ -169,3 +169,28 @@ describe('api fuyao 同花顺取数封装', () => {
     expect(d.rows).toBe(2)
   })
 })
+
+describe('catalog 契约：$tr 特征与 ATR 预设（前端动态渲染的真相源）', () => {
+  beforeEach(() => vi.unstubAllGlobals())
+
+  it('catalog 原文含 $tr 特征与 ATR 模板', async () => {
+    // 前端 Expression 页完全由 catalog 动态渲染，后端加 $tr / ATR 后前端零改动即可显示。
+    // 这里守护契约： api.catalog() 原样透传后端字段，不再额外硬编码特征/预设清单。
+    const catalog = {
+      features: [
+        { name: '$close', key: 'close', desc: '收盘价' },
+        { name: '$tr', key: 'tr', desc: '真实波幅' },
+      ],
+      expression_presets: [
+        { name: 'ATR-14 (真实波幅均值)', expr: 'Mean($tr,14)' },
+      ],
+    }
+    const fetchSpy = vi.fn().mockResolvedValue(resp(catalog))
+    vi.stubGlobal('fetch', fetchSpy)
+    const d = await api.catalog()
+    const [url] = fetchSpy.mock.calls[0]
+    expect(url).toBe('/api/catalog')
+    expect(d.features.some((f: any) => f.key === 'tr')).toBe(true)
+    expect(d.expression_presets.some((p: any) => p.expr === 'Mean($tr,14)')).toBe(true)
+  })
+})

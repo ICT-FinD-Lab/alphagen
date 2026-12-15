@@ -26,7 +26,7 @@
 7. [强化学习「换脑子」](#7-强化学习换脑子)
 8. [Web 看板 AlphaGen Studio](#8-web-看板-alphagen-studio)
 9. [配置体系与参数生效链路](#9-配置体系与参数生效链路)
-10. [回测](#10-回测) — [10.1 算子/特征扩展与日志可观测性](#101-算子--特征扩展与日志可观测性) — [10.2 同花顺 fuyao 真实行情接入](#102-同花顺-fuyao-真实行情接入)
+10. [回测](#10-回测) — [10.1 算子/特征扩展与日志可观测性](#101-算子--特征扩展与日志可观测性) — [10.2 同花顺 fuyao 真实行情接入](#102-同花顺-fuyao-真实行情接入) — [10.3 ATR 架构决策](#103-atr-的架构决策拆成点级特征--滚动算子)
 11. [研究存档与第三方源码清理](#11-研究存档与第三方源码清理)
 12. [依赖说明](#12-依赖说明)
 13. [文档导航](#13-文档导航)
@@ -155,7 +155,7 @@ alphagen/
 │   ├── test_restore_tasks.py  #   白金迭代：服务重启僵尸任务恢复（running→interrupted）
 │   ├── test_api_security.py   #   白金迭代：路径遍历净化 + n_days 上限 + 上传大小限制
 │   ├── test_operators_expansion.py # 算子扩展：6 启用 + 8 新增的数值正确性/解析/三处一致
-│   ├── test_feature_fields.py #   新特征字段：4 字段派生 + 真实列优先 + 10 通道端到端
+│   ├── test_feature_fields.py #   新特征字段：5 字段派生(含 $tr 真实波幅) + 真实列优先 + 横截面分组 + 11 通道端到端 + ATR 表达式组合
 │   ├── test_logging_enhancements.py # 日志增强：结构化格式/回测轨迹/日志下载端点
 │   ├── test_fuyao.py           #   同花顺 fuyao：信封/字段映射/key安全/日期/端点落盘与路径穿越
 │   └── test_coverage_contract.py # 前后端全覆盖契约（AGENTS.md 第二铁律守护）
@@ -186,8 +186,8 @@ cd web/frontend && pnpm install && cd ../..
 **安装后先跑测试确认环境健康**（非法数据校验、参数透传、前后端覆盖契约均有自动化守护）：
 
 ```bash
-python -m pytest tests/ -q          # 后端 257 项单元测试（含边界专项 + 官方 GP/LLM/IC/scipy/pandera/Alpha158 契约 + 性能优化等价性 + RL/Transformer 性能专项 + 求值缓存/GP滚动/Alpha158向量化等价性 + 白金迭代 config/backtest/基线可见性/任务生命周期/API安全 + 算子扩展/新特征字段/日志增强 + 同花顺 fuyao 取数 + 参数前端真相源守护）
-cd web/frontend && pnpm test        # 前端 41 项单元测试（vitest）
+python -m pytest tests/ -q          # 后端 262 项单元测试（含边界专项 + 官方 GP/LLM/IC/scipy/pandera/Alpha158 契约 + 性能优化等价性 + RL/Transformer 性能专项 + 求值缓存/GP滚动/Alpha158向量化等价性 + 白金迭代 config/backtest/基线可见性/任务生命周期/API安全 + 算子扩展/新特征字段/日志增强 + 同花顺 fuyao 取数 + 参数前端真相源守护 + ATR($tr 派生/横截面分组/表达式组合)）
+cd web/frontend && pnpm test        # 前端 42 项单元测试（vitest）
 ```
 
 ### 4.3 方式一：命令行挖掘（最快上手）
@@ -469,11 +469,12 @@ PYTHONPATH=. python -m single_asset.train --data <数据.csv> \
   - 双序列 `Beta`（CAPM `Cov/Var`，Var 近零置 0）。
 - 三处真相源逐项一致：`expression.Operators`、`config._DEFAULT_OPERATORS`/`OPERATORS`、`config_store.OPERATORS` 默认、`catalog.OPERATORS`（前端 Settings 的启用集合）。新算子可直接在表达式实验室/回测中用前缀表达式书写，如 `ArgMax($close,20)`、`Beta($close,$volume,20)`。
 
-**（二）特征字段：10 个通道（OHLCV+VWAP + 4 新字段）**
+**（二）特征字段：11 个通道（OHLCV+VWAP + 4 派生字段 + `$tr`）**
 
 - 新增 `$amount`（成交额 close×volume）、`$return`（日收益率 pct_change）、`$turnover_rate`（换手率，缺列时用 volume/MA(volume,20) 量比代理）、`$adj_close`（复权价，缺列回退 close）。
-- **全部可由 OHLCV 派生**：只有 5 个 OHLCV 列的老数据照样能挖，不会因为缺列报错；CSV 提供了真实列（含 `amount/amt`、`turnrate`、`adjclose` 等别名）则优先用真实值。
-- `FeatureType` 0..5 数值保持原样向后兼容，6..9 为新字段；数据张量通道从 6 扩到 10，parser/`Feature.evaluate`/RL 动作空间均已同步（`SIZE_FEATURE = len(FeatureType)` 自动适配）。
+- `$tr`（真实波幅）：无窗口的**点级派生**量 `max(H−L, |H−C₋₁|, |L−C₋₁|)`，首行退化为 H−L；横截面按 instrument 分组、日期排序后计算，绝不跨标的串前收。**ATR 未做成固定窗口特征，也未做成三元算子**——而是 `$tr` 特征 + 现有滚动算子 `Mean/Ema($tr,N)` 自由组合（详见 10.3）。
+- **全部可由 OHLCV 派生**：只有 5 个 OHLCV 列的老数据照样能挖，不会因为缺列报错；CSV 提供了真实列（含 `amount/amt`、`turnrate`、`adjclose`、`tr/true_range` 等别名）则优先用真实值。
+- `FeatureType` 0..5 数值保持原样向后兼容，6..9 为派生字段，10 为 `$tr`；数据张量通道从 6 扩到 11，parser/`Feature.evaluate`/RL 动作空间均已同步（`SIZE_FEATURE = len(FeatureType)` 自动适配）。
 
 **（三）日志可观测性：回测轨迹 + 前端增强 + 挖掘结构化**
 
@@ -499,6 +500,20 @@ PYTHONPATH=. python -m single_asset.train --data <数据.csv> \
 | `POST /api/data/fuyao/fetch` | 拉历史 K 线 → 标准 OHLCV（含 `amount`/`vwap`）→ 双口径校验 → 落盘；`api_key` 前端必填；支持 `csv`/`parquet`、`forward`/`backward`/`none` 复权、`1d`/`1w`/`1mo` 周期 |
 
 **用法**：到 <https://fuyao.aicubes.cn/admin/> 签发 API Key → 数据管理页「同花顺 fuyao 获取 OHLCV」卡片里填入 API Key（仅本次使用）、检索标的、选周期与复权、点「拉取并保存」。无需在服务端配置任何环境变量。单只历史 K 线窗口最长 10 年；批量/全市场场景仍建议用 fuyao 官方 `marketdb` 本地库，本接入面向单标的挖掘取数。
+
+### 10.3 ATR 的架构决策：拆成「点级特征 + 滚动算子」
+
+ATR（Average True Range）天然横跨「特征」与「算子」两层：真实波幅 TR 是**无窗口的点级派生量**（只依赖当根与前一根 OHLC），而 ATR 是 TR 的 **N 日平滑**（带窗口）。据此选择「拆分」而非任一单一形态：
+
+| 方案 | 窗口可调 | RL/GP 易挖 | 改动面 | 结论 |
+|---|---|---|---|---|
+| **拆分：`$tr` 特征 + `Mean/Ema($tr,N)`**（采用） | ✅ 前端/表达式自由指定 N | ✅ `$tr` 是叶子、可组合 ATR 排名/变化率/波动调整动量等一族因子 | 小（+1 通道） | ✅ 最干净、守第四铁律 |
+| 纯表达式模板（现有算子直接拼 TR） | ✅ | ❌ 表达式树过深，RL 难自动挖出 | 零 | 仅适合手动/基线 |
+| 纯特征 `$atr`（预计算固定 14 日列） | ❌ 窗口焊死 | ✅ | 中 | 不采用 |
+| 纯算子 `ATR`（三元输入 H/L/C + 窗口） | ✅ | ✅ | 大（需新增三元滚动算子类别，动 parser/类型栈/action space） | 不采用 |
+
+- 表达式实验室一键模板已加 `ATR-14` = `Mean($tr,14)`、`ATR-EMA-14` = `Ema($tr,14)`、`波动率调整动量` = `Div(Sub($close,Ref($close,20)),Mean($tr,20))`，全部由 `catalog.expression_presets` 驱动、前端自动渲染。
+- 说明：严格 Wilder ATR 用 RMA（α=1/N 递归），本项目 `Ema` 为 α=2/(N+1) 的有限窗口加权；用 `Mean/Ema(TR,N)` 近似 ATR 是因子挖掘的通行做法，属框架固有取舍，不影响可用性。
 
 ---
 
@@ -619,8 +634,8 @@ PYTHONPATH=. python -m single_asset.train --data <数据.csv> \
 
 | 层面 | 框架 | 运行命令 | 覆盖范围 |
 |---|---|---|---|
-| 后端 | pytest + FastAPI TestClient | `python -m pytest tests/ -q` | 257 项：数据校验全部边界（缺列/非数值/负价格/行数不足/恒定价/标的不足/面板稀疏/日期异常）+ 边界专项 23 项（inf/NaN/空数据/单行/大小写列名/零成交量/MIN_ROWS 与 RECOMMENDED_ROWS 精确阈值/横截面日期阈值/数据容器构造期抛错/404/日期越界回退/缺省参数）、官方 gplearn GP 引擎专项（表达式树翻译/非法输入拒绝/预计算特征/single+cross 端到端）、官方 openai SDK 专项（SDK 调用路径/base_url 归一化/响应解析/空响应拒绝）、性能优化等价性 4 项（坐标下降全局最优 + 向量化秩次与 scipy 逐元素一致）、RL 性能专项 12 项（线程数决策/幂等 + 动作掩码缓存正确性 + save_freq 保存频率）、Transformer 专项 11 项（padding 裁剪逐元素等价 + masked 池化忽略 padding + 两模式输出差异 + 工厂装配 pool_mode + 全 padding/满长边界）、求值缓存专项 7 项（开关数值一致 + 命中不重算 + clone 隔离 + 淘汰重算 + 单标的/横截面）、GP 滚动向量化 11 项（sliding_window_view 与逐行循环逐元素一致含 NaN）、Alpha158 向量化 6 项（5 个滚动算子等价 + 边界 + 158 因子完整）、白金迭代 config/backtest 7 项（config GET/POST/reset 三端点 + 未知键过滤 + monkeypatch 隔离写盘 + backtest 自定义表达式/成本参数/负净值不复现复数）、基线可见性 4 项（强基线 alpha158_lgbm_*.json 入池列表 + oos_ic 映射 + top_features 降级展示 + 去重）、任务生命周期 7 项（stop 竞态：SIGTERM 后保持 stopped 不被 rc 覆盖 + 进程已退出容错 + 正常完成仍 done；重启恢复：running/queued→interrupted + 终态保留 + 损坏文件跳过）、API 安全 5 项（generate 相对/绝对路径遍历净化 + n_days 上限 422 + 超限上传 413 且不落盘）、列名别名归一化、上传 400 拦截且不落盘、校验端点三模式、命令构建与参数真实消费、脚本 flag 接受度、算子扩展 24 项（6 启用+8 新增算子数值等价/近零边界 + 解析链路 + expression/config/catalog 三处一致）、新特征字段 11 项（4 字段 OHLCV 派生 + 真实列优先 + 别名归一化 + 单标的/横截面 10 通道 + 表达式求值 + catalog 一致）、日志增强 14 项（结构化日志 format/parse 互逆 + RAW 兜底 + StageTracer + 回测 logs/trace 端点 + 日志下载路径安全）、同花顺 fuyao 取数 22 项（信封 code!=0 业务错误/无 key 不发请求/key 只在 header 不进 URL/字段映射 date_ms→date+turnover→amount+真实vwap/停牌空值行丢弃/vwap 退化典型价/日期 UTC+8/无效周期复权/日期先后/key 仅前端传入且 env 无效/env 引用源码级守护/掩码不泄露完整 key/search 缺 key 422+POST body/search+fetch 缺 key 422/fetch 落盘+校验+parquet+路径穿越净化+上游错误 400）、4 算法范围与双口径契约 |
-| 前端 | vitest + jsdom + testing-library | `cd web/frontend && pnpm test` | 41 项：API 校验报告结构化错误解析（含上传被拒 report 透传、detail 为纯字符串、非 JSON body、report=null、业务失败 ok:false）、validateData 路径编码、校验报告卡片对非法/合格数据的展示与展开、ModeBlock 单口径边界（无问题/stats 缺失/未知 recommend/超多统计项截断为 8）、日志增强 7 项（5 级别着色映射 + LogViewer 结构化/原始回退/空日志 + BacktestTrace 阶段耗时与中间量展示）、fuyao 12 项（key 前端本地维护含掩码/未配置提示/短 key 掩码/sensitive 用 password/catalog 参数渲染/标的检索回写 thscode/缺 key 本地拦截/拉取成功回调/业务与网络失败展示 + api 封装 2 项：search POST body key 不进 URL/fetch 提交含 key） |
+| 后端 | pytest + FastAPI TestClient | `python -m pytest tests/ -q` | 262 项：数据校验全部边界（缺列/非数值/负价格/行数不足/恒定价/标的不足/面板稀疏/日期异常）+ 边界专项 23 项（inf/NaN/空数据/单行/大小写列名/零成交量/MIN_ROWS 与 RECOMMENDED_ROWS 精确阈值/横截面日期阈值/数据容器构造期抛错/404/日期越界回退/缺省参数）、官方 gplearn GP 引擎专项（表达式树翻译/非法输入拒绝/预计算特征/single+cross 端到端）、官方 openai SDK 专项（SDK 调用路径/base_url 归一化/响应解析/空响应拒绝）、性能优化等价性 4 项（坐标下降全局最优 + 向量化秩次与 scipy 逐元素一致）、RL 性能专项 12 项（线程数决策/幂等 + 动作掩码缓存正确性 + save_freq 保存频率）、Transformer 专项 11 项（padding 裁剪逐元素等价 + masked 池化忽略 padding + 两模式输出差异 + 工厂装配 pool_mode + 全 padding/满长边界）、求值缓存专项 7 项（开关数值一致 + 命中不重算 + clone 隔离 + 淘汰重算 + 单标的/横截面）、GP 滚动向量化 11 项（sliding_window_view 与逐行循环逐元素一致含 NaN）、Alpha158 向量化 6 项（5 个滚动算子等价 + 边界 + 158 因子完整）、白金迭代 config/backtest 7 项（config GET/POST/reset 三端点 + 未知键过滤 + monkeypatch 隔离写盘 + backtest 自定义表达式/成本参数/负净值不复现复数）、基线可见性 4 项（强基线 alpha158_lgbm_*.json 入池列表 + oos_ic 映射 + top_features 降级展示 + 去重）、任务生命周期 7 项（stop 竞态：SIGTERM 后保持 stopped 不被 rc 覆盖 + 进程已退出容错 + 正常完成仍 done；重启恢复：running/queued→interrupted + 终态保留 + 损坏文件跳过）、API 安全 5 项（generate 相对/绝对路径遍历净化 + n_days 上限 422 + 超限上传 413 且不落盘）、列名别名归一化、上传 400 拦截且不落盘、校验端点三模式、命令构建与参数真实消费、脚本 flag 接受度、算子扩展 24 项（6 启用+8 新增算子数值等价/近零边界 + 解析链路 + expression/config/catalog 三处一致）、新特征字段 16 项（5 字段 OHLCV 派生 + 真实列优先 + 别名归一化 + 单标的/横截面 11 通道 + 表达式求值 + catalog 一致 + TR 真实波幅数值等价/首行退化/横截面按标的分组不串数据/真实 tr 列优先 + ATR 由 Mean/Ema($tr,N) 组合可解析可求值 + catalog ATR 模板）、日志增强 14 项（结构化日志 format/parse 互逆 + RAW 兜底 + StageTracer + 回测 logs/trace 端点 + 日志下载路径安全）、同花顺 fuyao 取数 22 项（信封 code!=0 业务错误/无 key 不发请求/key 只在 header 不进 URL/字段映射 date_ms→date+turnover→amount+真实vwap/停牌空值行丢弃/vwap 退化典型价/日期 UTC+8/无效周期复权/日期先后/key 仅前端传入且 env 无效/env 引用源码级守护/掩码不泄露完整 key/search 缺 key 422+POST body/search+fetch 缺 key 422/fetch 落盘+校验+parquet+路径穿越净化+上游错误 400）、4 算法范围与双口径契约 |
+| 前端 | vitest + jsdom + testing-library | `cd web/frontend && pnpm test` | 42 项：API 校验报告结构化错误解析（含上传被拒 report 透传、detail 为纯字符串、非 JSON body、report=null、业务失败 ok:false）、validateData 路径编码、校验报告卡片对非法/合格数据的展示与展开、ModeBlock 单口径边界（无问题/stats 缺失/未知 recommend/超多统计项截断为 8）、日志增强 7 项（5 级别着色映射 + LogViewer 结构化/原始回退/空日志 + BacktestTrace 阶段耗时与中间量展示）、fuyao 12 项（key 前端本地维护含掩码/未配置提示/短 key 掩码/sensitive 用 password/catalog 参数渲染/标的检索回写 thscode/缺 key 本地拦截/拉取成功回调/业务与网络失败展示 + api 封装 2 项：search POST body key 不进 URL/fetch 提交含 key）、catalog 契约 1 项（$tr 特征与 ATR 模板由 catalog 动态透传，前端零硬编码渲染） |
 
 **关键守护点**：
 

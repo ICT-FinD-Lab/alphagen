@@ -22,7 +22,7 @@ import torch
 from alphagen.data.feature_type import FeatureType  # 项目唯一真相源
 
 
-DEFAULT_FEATURES = list(FeatureType)  # [OPEN, CLOSE, HIGH, LOW, VOLUME, VWAP]
+DEFAULT_FEATURES = list(FeatureType)  # [OPEN, CLOSE, HIGH, LOW, VOLUME, VWAP, AMOUNT, RETURN, TURNOVER_RATE, ADJ_CLOSE, TR]
 
 # 列名别名表（单一真相源）：data / panel_data / validate 三处共用，避免规则漂移。
 COLUMN_ALIASES = {
@@ -40,6 +40,8 @@ COLUMN_ALIASES = {
     "turnrate": "turnover_rate", "turn": "turnover_rate",
     "adj_close": "adj_close", "adjusted_close": "adj_close",
     "adjclose": "adj_close", "adj": "adj_close",
+    # 真实波幅 TR；有真实列则用真实值，缺列按 OHLC 派生
+    "tr": "tr", "true_range": "tr", "true range": "tr", "atr_tr": "tr",
     # 横截面标的列别名
     "instrument": "instrument", "symbol": "instrument", "ticker": "instrument",
     "code": "instrument", "asset": "instrument",
@@ -56,6 +58,8 @@ def _derive_fields(df: pd.DataFrame) -> pd.DataFrame:
       - return        : close.pct_change()，首日填 0
       - turnover_rate : volume / volume.rolling(20).mean()（量比代理换手率）
       - adj_close     : 回退到 close（无复权因子时以前复权价近似）
+      - tr            : 真实波幅 max(H-L, |H-C_prev|, |L-C_prev|)，首行退化为 H-L；
+                        横截面按 instrument 分组、日期排序后计算，绝不跨标的串数据
     """
     if "amount" not in df.columns:
         df["amount"] = df["close"] * df["volume"]
@@ -66,10 +70,52 @@ def _derive_fields(df: pd.DataFrame) -> pd.DataFrame:
         df["turnover_rate"] = (df["volume"] / base).fillna(0.0)
     if "adj_close" not in df.columns:
         df["adj_close"] = df["close"]
+    if "tr" not in df.columns:
+        df["tr"] = _derive_true_range(df)
     # 派生列中出现 inf（如 close 前值为 0）一律置 0，避免污染因子
-    for c in ("amount", "return", "turnover_rate", "adj_close"):
+    for c in ("amount", "return", "turnover_rate", "adj_close", "tr"):
         df[c] = df[c].replace([np.inf, -np.inf], 0.0)
     return df
+
+
+def _derive_true_range(df: pd.DataFrame) -> pd.Series:
+    """真实波幅 TR[t] = max(H-L, |H-C[t-1]|, |L-C[t-1]|)，无窗口的点级派生量。
+
+    关键：横截面 long 面板里同一时间序列必须按 (instrument) 分组、(date) 排序后再
+    取前收，否则会把不同标的的收盘价串成一条时间线，产生完全错误的 TR。实现用
+    groupby().shift(1) 后按原索引回填，单标的（无 instrument 列）退化为全表 shift。
+
+    首行没有前收，|H-C_prev|/|L-C_prev| 视作 0，TR 退化为当日振幅 H-L。
+    """
+    hi = pd.to_numeric(df["high"], errors="coerce").to_numpy(dtype=float)
+    lo = pd.to_numeric(df["low"], errors="coerce").to_numpy(dtype=float)
+    cl = pd.to_numeric(df["close"], errors="coerce").to_numpy(dtype=float)
+    n = len(df)
+
+    # 前一收盘价：默认按原始行序；横截面按 (instrument, date) 排序后分组取前收，
+    # 再按位置回填（不依赖 index 唯一，兼容拼接产生的重复 index）。
+    prev = np.concatenate([[np.nan], cl[:-1]]) if n else cl.copy()
+    if "instrument" in df.columns and n:
+        inst = df["instrument"].astype(str).to_numpy()
+        if "date" in df.columns:
+            order = np.lexsort((df["date"].astype(str).to_numpy(), inst))
+        else:
+            order = np.argsort(inst, kind="stable")
+        inst_s = inst[order]
+        cl_s = cl[order]
+        prev_s = np.concatenate([[np.nan], cl_s[:-1]])
+        new_group = np.concatenate([[True], inst_s[1:] != inst_s[:-1]])
+        prev_s[new_group] = np.nan  # 每个标的的第一行无前收
+        prev = np.empty(n, dtype=float)
+        prev[order] = prev_s
+
+    zero_prev = np.isnan(prev)
+    tr = np.maximum.reduce([
+        np.abs(hi - lo),
+        np.where(zero_prev, 0.0, np.abs(hi - prev)),
+        np.where(zero_prev, 0.0, np.abs(lo - prev)),
+    ])
+    return pd.Series(np.nan_to_num(tr, nan=0.0, posinf=0.0, neginf=0.0), index=df.index)
 
 
 def _normalize_columns(df: pd.DataFrame) -> pd.DataFrame:
@@ -132,6 +178,7 @@ class SingleAssetData:
             FeatureType.VOLUME: "volume", FeatureType.VWAP: "vwap",
             FeatureType.AMOUNT: "amount", FeatureType.RETURN: "return",
             FeatureType.TURNOVER_RATE: "turnover_rate", FeatureType.ADJ_CLOSE: "adj_close",
+            FeatureType.TR: "tr",
         }
         arr = np.stack([df[col_map[f]].to_numpy(dtype=np.float32) for f in self._features], axis=1)
         # [T, F] -> [T, F, 1]（股票维固定为 1）

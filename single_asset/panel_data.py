@@ -82,6 +82,7 @@ class PanelData:
             FeatureType.VOLUME: "volume", FeatureType.VWAP: "vwap",
             FeatureType.AMOUNT: "amount", FeatureType.RETURN: "return",
             FeatureType.TURNOVER_RATE: "turnover_rate", FeatureType.ADJ_CLOSE: "adj_close",
+            FeatureType.TR: "tr",
         }
         # [T, F, N]，缺失 (date,instrument) 用 NaN；reindex 保证交易日历对齐
         arr = np.full((T, len(self._features), N), np.nan, dtype=np.float32)
