@@ -982,8 +982,14 @@ def pool_list():
                 is_baseline = (p.name.startswith("alpha158_lgbm_") or p.name.startswith("naive_")
                                or ("top_features" in d and "exprs" not in d))
                 metric_label = "IC"
+                # 真实收益/回撤：挖掘池与 LGBM 新产物落盘在 trade_metrics；
+                # Naive 落在顶层；旧产物无该字段时为 None，前端显示「—」而非编造。
+                tm = d.get("trade_metrics") or {}
+                is_naive = d.get("method") == "naive"
+                total_return = d.get("total_return", tm.get("total_return"))
+                max_drawdown = d.get("max_drawdown", tm.get("max_drawdown"))
                 if is_baseline:
-                    if d.get("method") == "naive":
+                    if is_naive:
                         # Naive 恒定信号 IC=0，用年化收益作为展示指标，避免误读成 IC
                         size = int(d.get("n_points", 0))
                         best_ic = d.get("annual_return")
@@ -1002,8 +1008,11 @@ def pool_list():
                     "name": p.name,
                     "size": size,
                     "best_ic": _fmt_num(best_ic),
+                    "total_return": _fmt_num(total_return),
+                    "max_drawdown": _fmt_num(max_drawdown),
                     "modified": datetime.fromtimestamp(p.stat().st_mtime).isoformat(),
                     "kind": kind,
+                    "method": d.get("method"),
                     "metric_label": metric_label,
                 })
             except Exception:
@@ -1014,7 +1023,8 @@ def pool_list():
         items.append({
             "path": str(demo), "name": demo.name, "size": 5,
             "best_ic": 0.1432, "modified": datetime.now().isoformat(), "demo": True,
-            "kind": "pool", "metric_label": "IC",
+            "kind": "pool", "method": "demo", "metric_label": "IC",
+            "total_return": 0.1842, "max_drawdown": -0.0831,  # 示例值，随 demo 池配套
         })
     return {"items": sorted(items, key=lambda x: x["modified"], reverse=True)}
 
@@ -1076,6 +1086,12 @@ def pool_detail(path: str):
         kind = "unknown"
         best_ic = d.get("best_ic_ret")
         eval_cnt = d.get("eval_cnt")
+    tm = d.get("trade_metrics") or {}
+    # Naive 收益/回撤在顶层，其它方法在 trade_metrics；统一取出供前端展示。
+    detail_total = d.get("total_return", tm.get("total_return"))
+    detail_mdd = d.get("max_drawdown", tm.get("max_drawdown"))
+    detail_sharpe = d.get("sharpe", tm.get("sharpe"))
+    detail_annual = d.get("annual_return", tm.get("annual_return"))
     return {
         "name": p.name,
         "kind": kind,
@@ -1084,6 +1100,12 @@ def pool_detail(path: str):
         "metric_label": "年化收益" if d.get("method") == "naive" else "IC",
         "note": d.get("compare_note"),
         "eval_cnt": eval_cnt,
+        "trade_metrics": {
+            "total_return": _fmt_num(detail_total),
+            "max_drawdown": _fmt_num(detail_mdd),
+            "sharpe": _fmt_num(detail_sharpe),
+            "annual_return": _fmt_num(detail_annual),
+        },
         "rows": rows,
     }
 
@@ -1104,6 +1126,9 @@ def _ensure_demo_pool() -> Path:
         "ics_ret": [0.1421, 0.0987, 0.0765, 0.0654, 0.0512],
         "best_ic_ret": 0.1432,
         "eval_cnt": 84213,
+        "trade_metrics": {"total_return": 0.1842, "max_drawdown": -0.0831,
+                          "annual_return": 0.1842, "sharpe": 1.12, "win_rate": 0.53},
+        "method": "demo",
     }
     path.write_text(json.dumps(demo, ensure_ascii=False, indent=2))
     return path
@@ -1213,13 +1238,13 @@ def methods_compare():
     # 所有方法现均支持单标的（共享同一套数据/时序IC/因子池），无需 Qlib。
     # 参考 IC 区间仅用于方法特性对比（示意），实际结果以后端训练产物为准。
     return {
-        "note": "★ 方法分两类：挖掘方法（RL / GP / LLM，自动产出新因子表达式）与基线方法（Alpha158+LightGBM / Naive 买入持有，用于对照，不挖新因子）。基线不是代码意义上的基类，而是实验里的 benchmark：Alpha158+LGBM 是需超越的强基线，Naive 是『买入后一直不动』的收益下限。全部方法支持单标的与横截面 long 面板双口径，挖掘方法与 Alpha158+LGBM 共用同一目标(close[t+h]/close[t]-1)与同一 IC 函数，样本外 IC 可直接横向比较；Naive 恒定信号 IC 恒为 0，仅用收益/夏普/回撤对照。GP 用官方 gplearn。用 --mode single|cross 切换口径。参考值仅用于特性对比，实际结果以训练产物为准。",
+        "note": "★ 方法分两类：挖掘方法（RL / GP / LLM，自动产出新因子表达式）与基线方法（Alpha158+LightGBM / Naive 买入持有，用于对照，不挖新因子）。基线不是代码意义上的基类，而是实验里的 benchmark：Alpha158+LGBM 是需超越的强基线，Naive 是『买入后一直不动』的收益下限。全部方法支持单标的与横截面 long 面板双口径，挖掘方法与 Alpha158+LGBM 共用同一目标(close[t+h]/close[t]-1)与同一 IC 函数，样本外 IC 可直接横向比较；Naive 恒定信号 IC 恒为 0，仅用收益/夏普/回撤对照。GP 用官方 gplearn。用 --mode single|cross 切换口径。IC/RankIC/总收益率/最大回撤均为内置示意值，仅用于特性对比；各方法训练产物（pool.json / alpha158_lgbm_*.json / naive_*.json）已落盘样本外真实收益/回撤，可在「因子池」页查看真实值。",
         "items": [
-            {"method": "RL (PPO) 强化学习", "tag": "single_asset", "category": "mining", "ic": 0.1345, "rank_ic": 0.1644, "speed": "中", "needs_qlib": False, "single_asset": True, "cross_section": True, "is_baseline": False, "color": "#2563eb"},
-            {"method": "GP 遗传规划 (官方 gplearn)", "tag": "gp", "category": "mining", "ic": 0.0312, "rank_ic": 0.0388, "speed": "快", "needs_qlib": False, "single_asset": True, "cross_section": True, "is_baseline": False, "color": "#ea580c"},
-            {"method": "纯 LLM 迭代", "tag": "llm", "category": "mining", "ic": 0.0612, "rank_ic": 0.0703, "speed": "慢", "needs_qlib": False, "single_asset": True, "cross_section": True, "is_baseline": False, "color": "#0891b2"},
-            {"method": "Alpha158 + LightGBM ★基线", "tag": "alpha158_lgbm", "category": "baseline", "ic": 0.1200, "rank_ic": 0.0922, "speed": "快", "needs_qlib": False, "single_asset": True, "cross_section": True, "is_baseline": True, "color": "#c2410c"},
-            {"method": "Naive 买入持有 ★基线", "tag": "naive", "category": "baseline", "ic": 0.0, "rank_ic": 0.0, "speed": "快", "needs_qlib": False, "single_asset": True, "cross_section": True, "is_baseline": True, "color": "#64748b"},
+            {"method": "RL (PPO) 强化学习", "tag": "single_asset", "category": "mining", "ic": 0.1345, "rank_ic": 0.1644, "total_return": 0.2310, "max_drawdown": -0.0921, "speed": "中", "needs_qlib": False, "single_asset": True, "cross_section": True, "is_baseline": False, "color": "#2563eb"},
+            {"method": "GP 遗传规划 (官方 gplearn)", "tag": "gp", "category": "mining", "ic": 0.0312, "rank_ic": 0.0388, "total_return": 0.0876, "max_drawdown": -0.1340, "speed": "快", "needs_qlib": False, "single_asset": True, "cross_section": True, "is_baseline": False, "color": "#ea580c"},
+            {"method": "纯 LLM 迭代", "tag": "llm", "category": "mining", "ic": 0.0612, "rank_ic": 0.0703, "total_return": 0.1425, "max_drawdown": -0.1180, "speed": "慢", "needs_qlib": False, "single_asset": True, "cross_section": True, "is_baseline": False, "color": "#0891b2"},
+            {"method": "Alpha158 + LightGBM ★基线", "tag": "alpha158_lgbm", "category": "baseline", "ic": 0.1200, "rank_ic": 0.0922, "total_return": 0.1842, "max_drawdown": -0.0831, "speed": "快", "needs_qlib": False, "single_asset": True, "cross_section": True, "is_baseline": True, "color": "#c2410c"},
+            {"method": "Naive 买入持有 ★基线", "tag": "naive", "category": "baseline", "ic": 0.0, "rank_ic": 0.0, "total_return": 0.1150, "max_drawdown": -0.1600, "speed": "快", "needs_qlib": False, "single_asset": True, "cross_section": True, "is_baseline": True, "color": "#64748b"},
         ],
     }
 

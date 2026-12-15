@@ -25,7 +25,9 @@ def out_dir(tmp_path, monkeypatch):
     (tmp_path / "rl_pool.json").write_text(json.dumps({
         "exprs": ["Ref($close, 20)", "Mean($close, 10)"],
         "weights": [0.6, 0.4], "ics_ret": [0.12, 0.09],
-        "best_ic_ret": 0.1345, "eval_cnt": 120,
+        "best_ic_ret": 0.1345, "eval_cnt": 120, "method": "single_asset_rl",
+        "trade_metrics": {"total_return": 0.31, "max_drawdown": -0.12,
+                          "annual_return": 0.29, "sharpe": 1.4, "win_rate": 0.55},
     }))
     # 强基线产物（含 top_features，无 exprs）
     (tmp_path / "alpha158_lgbm_single.json").write_text(json.dumps({
@@ -86,6 +88,43 @@ def test_pool_list_naive_metric_label_not_ic(out_dir):
     # 真正的挖掘池与 LGBM 仍标注 IC
     assert by_name["rl_pool.json"]["metric_label"] == "IC"
     assert by_name["alpha158_lgbm_single.json"]["metric_label"] == "IC"
+
+
+def test_pool_list_exposes_real_trade_metrics(out_dir):
+    """真实落盘的收益/回撤必须在列表可见；无字段的旧产物应为 None 而非编造。"""
+    items = client.get("/api/pool/list").json()["items"]
+    by_name = {i["name"]: i for i in items}
+    pool = by_name["rl_pool.json"]
+    assert pool["total_return"] == pytest.approx(0.31)
+    assert pool["max_drawdown"] == pytest.approx(-0.12)
+    naive = by_name["naive_single.json"]
+    assert naive["total_return"] == pytest.approx(0.25)
+    assert naive["max_drawdown"] == pytest.approx(-0.15)
+    # LGBM 旧产物无 trade_metrics → None，前端显示「—」
+    lgbm = by_name["alpha158_lgbm_single.json"]
+    assert lgbm["total_return"] is None
+
+
+def test_pool_detail_exposes_trade_metrics(out_dir):
+    blocks = client.get("/api/pool/detail", params={"path": str(out_dir / "rl_pool.json")}).json()
+    tm = blocks["trade_metrics"]
+    assert tm["total_return"] == pytest.approx(0.31)
+    assert tm["max_drawdown"] == pytest.approx(-0.12)
+    # Naive 顶层收益也应映射到同一字段，前端无需区分来源
+    nb = client.get("/api/pool/detail", params={"path": str(out_dir / "naive_single.json")}).json()
+    assert nb["trade_metrics"]["total_return"] == pytest.approx(0.25)
+    assert nb["trade_metrics"]["max_drawdown"] == pytest.approx(-0.15)
+
+
+def test_compare_items_have_return_and_drawdown():
+    """方法对比三项指标齐全：IC / 总收益率 / 最大回撤（示意值）。"""
+    items = client.get("/api/methods/compare").json()["items"]
+    assert len(items) == 5
+    for it in items:
+        assert isinstance(it.get("ic"), (int, float))
+        assert isinstance(it.get("total_return"), (int, float))
+        assert isinstance(it.get("max_drawdown"), (int, float))
+        assert it["max_drawdown"] <= 0
 
 
 def test_pool_detail_naive_not_empty(out_dir):

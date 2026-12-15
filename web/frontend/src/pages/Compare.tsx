@@ -59,36 +59,65 @@ export default function Compare() {
 
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">方法特性矩阵</CardTitle>
-            <CardDescription>速度、数据依赖与适用面</CardDescription>
+            <CardTitle className="text-base">总收益率 / 最大回撤（示意）</CardTitle>
+            <CardDescription>样本外净值口径，与回测页一致；涨红跌绿。Naive 是需跑赢的收益下限，实际值见「因子池」页</CardDescription>
           </CardHeader>
-          <CardContent>
-            <Table>
-              <TableHeader><TableRow>
-                <TableHead>方法</TableHead><TableHead>类别</TableHead><TableHead>速度</TableHead><TableHead>单标的</TableHead><TableHead>横截面</TableHead><TableHead>IC</TableHead>
-              </TableRow></TableHeader>
-              <TableBody>
-                {data.map((d) => (
-                  <TableRow key={d.tag}>
-                    <TableCell className="text-xs font-medium">
-                      <span className="mr-1.5 inline-block h-2 w-2 rounded-full" style={{ background: d.color }} />{d.method}
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant={d.is_baseline ? "secondary" : "info"} className="text-[10px]">
-                        {d.is_baseline ? "基线" : "挖掘"}
-                      </Badge>
-                    </TableCell>
-                    <TableCell><Badge variant={d.speed === "快" ? "success" : d.speed === "慢" ? "warning" : "info"} className="text-[10px]"><Clock className="mr-1 h-3 w-3" />{d.speed}</Badge></TableCell>
-                    <TableCell>{d.single_asset ? <Check className="h-4 w-4 text-emerald-500" /> : <X className="h-4 w-4 text-red-500" />}</TableCell>
-                    <TableCell>{d.cross_section ? <Check className="h-4 w-4 text-emerald-500" /> : <X className="h-4 w-4 text-red-500" />}</TableCell>
-                    <TableCell className="font-mono text-xs">{d.tag === "naive" ? "— (恒定信号)" : d.ic}</TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+          <CardContent className="pl-2">
+            <div className="h-[300px]">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={data} margin={{ left: 8, right: 8 }}>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#eee" />
+                  <XAxis dataKey="method" tick={{ fontSize: 9 }} interval={0} />
+                  <YAxis tick={{ fontSize: 10 }} tickFormatter={(v) => `${(v * 100).toFixed(0)}%`} />
+                  <Tooltip contentStyle={{ fontSize: 12, borderRadius: 8 }} formatter={(v: any, n: any) => [`${(v * 100).toFixed(1)}%`, n]} />
+                  <Legend wrapperStyle={{ fontSize: 11 }} />
+                  <Bar dataKey="total_return" name="总收益率" radius={[4, 4, 0, 0]} isAnimationActive={false}>
+                    {data.map((d, i) => <Cell key={i} fill={(d.total_return ?? 0) >= 0 ? "#dc2626" : "#059669"} />)}
+                  </Bar>
+                  <Bar dataKey="max_drawdown" name="最大回撤" radius={[0, 0, 4, 4]} isAnimationActive={false}>
+                    {data.map((d, i) => <Cell key={i} fill="#94a3b8" />)}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
           </CardContent>
         </Card>
       </div>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">方法特性矩阵</CardTitle>
+          <CardDescription>速度、数据依赖、适用面与三类对比指标（IC 恒定信号者为「—」，收益/回撤为示意）</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <Table>
+            <TableHeader><TableRow>
+              <TableHead>方法</TableHead><TableHead>类别</TableHead><TableHead>速度</TableHead><TableHead>单标的</TableHead><TableHead>横截面</TableHead>
+              <TableHead className="text-right">IC</TableHead><TableHead className="text-right">总收益率</TableHead><TableHead className="text-right">最大回撤</TableHead>
+            </TableRow></TableHeader>
+            <TableBody>
+              {data.map((d) => (
+                <TableRow key={d.tag}>
+                  <TableCell className="text-xs font-medium">
+                    <span className="mr-1.5 inline-block h-2 w-2 rounded-full" style={{ background: d.color }} />{d.method}
+                  </TableCell>
+                  <TableCell>
+                    <Badge variant={d.is_baseline ? "secondary" : "info"} className="text-[10px]">
+                      {d.is_baseline ? "基线" : "挖掘"}
+                    </Badge>
+                  </TableCell>
+                  <TableCell><Badge variant={d.speed === "快" ? "success" : d.speed === "慢" ? "warning" : "info"} className="text-[10px]"><Clock className="mr-1 h-3 w-3" />{d.speed}</Badge></TableCell>
+                  <TableCell>{d.single_asset ? <Check className="h-4 w-4 text-emerald-500" /> : <X className="h-4 w-4 text-red-500" />}</TableCell>
+                  <TableCell>{d.cross_section ? <Check className="h-4 w-4 text-emerald-500" /> : <X className="h-4 w-4 text-red-500" />}</TableCell>
+                  <TableCell className="text-right font-mono text-xs">{d.tag === "naive" ? "— (恒定信号)" : d.ic}</TableCell>
+                  <TableCell className={`text-right font-mono text-xs ${(d.total_return ?? 0) >= 0 ? "text-red-600" : "text-emerald-600"}`}>{d.total_return !== undefined ? `${(d.total_return * 100).toFixed(1)}%` : "—"}</TableCell>
+                  <TableCell className="text-right font-mono text-xs">{d.max_drawdown !== undefined ? `${(d.max_drawdown * 100).toFixed(1)}%` : "—"}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
 
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
         {data.map((d) => {

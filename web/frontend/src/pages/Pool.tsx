@@ -1,5 +1,5 @@
 import * as React from "react"
-import { Layers3, Trophy, Activity, RefreshCw, ChevronRight } from "lucide-react"
+import { Layers3, Trophy, Activity, RefreshCw, ChevronRight, TrendingUp, TrendingDown } from "lucide-react"
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from "recharts"
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -34,7 +34,7 @@ export default function Pool() {
 
   return (
     <div className="space-y-4">
-      <div className="grid gap-4 md:grid-cols-3">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
         <Card>
           <CardHeader className="flex flex-row items-center justify-between pb-2"><CardTitle className="text-sm text-muted-foreground">因子池数量</CardTitle><Layers3 className="h-4 w-4 text-muted-foreground" /></CardHeader>
           <CardContent><div className="text-2xl font-bold">{pools.length}</div></CardContent>
@@ -44,6 +44,24 @@ export default function Pool() {
           <CardContent>
             <div className="text-2xl font-bold text-emerald-600">{detail?.best_ic ?? "—"}</div>
             <p className="mt-1 text-[10px] text-muted-foreground">{detail?.kind === "baseline" ? "LGBM 基线的样本外 IC，与挖掘同口径" : "挖掘因子池组合的样本外 IC"}</p>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between pb-2"><CardTitle className="text-sm text-muted-foreground">样本外总收益率</CardTitle><TrendingUp className="h-4 w-4 text-red-500" /></CardHeader>
+          <CardContent>
+            <div className={`text-2xl font-bold ${(detail?.trade_metrics?.total_return ?? 0) >= 0 ? "text-red-600" : "text-emerald-600"}`}>
+              {detail?.trade_metrics?.total_return !== undefined && detail?.trade_metrics?.total_return !== null ? `${(detail.trade_metrics.total_return * 100).toFixed(1)}%` : "—"}
+            </div>
+            <p className="mt-1 text-[10px] text-muted-foreground">与回测页同口径的真实落盘值</p>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between pb-2"><CardTitle className="text-sm text-muted-foreground">最大回撤</CardTitle><TrendingDown className="h-4 w-4 text-slate-500" /></CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold text-slate-700">
+              {detail?.trade_metrics?.max_drawdown !== undefined && detail?.trade_metrics?.max_drawdown !== null ? `${(detail.trade_metrics.max_drawdown * 100).toFixed(1)}%` : "—"}
+            </div>
+            <p className="mt-1 text-[10px] text-muted-foreground">越小越好；旧产物无此值显示「—」</p>
           </CardContent>
         </Card>
         <Card>
@@ -65,6 +83,12 @@ export default function Pool() {
                   <div className="min-w-0 flex-1">
                     <p className="truncate font-mono text-[11px] font-medium">{p.name}</p>
                     <p className="text-[10px] text-muted-foreground">{p.size} 条 · {p.metric_label ?? "IC"} {p.best_ic}</p>
+                    {(p.total_return !== undefined || p.max_drawdown !== undefined) && (
+                      <p className="text-[10px] text-muted-foreground">
+                        收益 <span className={((p.total_return ?? 0) >= 0) ? "text-red-600" : "text-emerald-600"}>{p.total_return !== undefined ? `${(p.total_return * 100).toFixed(1)}%` : "—"}</span>
+                        {' · '}回撤 {p.max_drawdown !== undefined ? `${(p.max_drawdown * 100).toFixed(1)}%` : "—"}
+                      </p>
+                    )}
                   </div>
                   {p.demo && <Badge variant="outline" className="text-[9px]">示例</Badge>}
                   <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />

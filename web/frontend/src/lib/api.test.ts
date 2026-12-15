@@ -214,9 +214,9 @@ describe('catalog 契约：$tr 特征与 ATR 预设（前端动态渲染的真�
     // Compare/Overview 图表依赖 category/is_baseline/tag 排除 Naive 的 0 IC 柱，
     // 守护后端不得回退这些字段，否则 Naive 又被误画成「表现最差」。
     const items = [
-      { tag: 'single_asset', category: 'mining', is_baseline: false, ic: 0.1345, rank_ic: 0.1644, color: '#2563eb', method: 'RL' },
-      { tag: 'alpha158_lgbm', category: 'baseline', is_baseline: true, ic: 0.12, rank_ic: 0.0922, color: '#c2410c', method: 'LGBM' },
-      { tag: 'naive', category: 'baseline', is_baseline: true, ic: 0, rank_ic: 0, color: '#64748b', method: 'Naive' },
+      { tag: 'single_asset', category: 'mining', is_baseline: false, ic: 0.1345, rank_ic: 0.1644, total_return: 0.231, max_drawdown: -0.0921, color: '#2563eb', method: 'RL' },
+      { tag: 'alpha158_lgbm', category: 'baseline', is_baseline: true, ic: 0.12, rank_ic: 0.0922, total_return: 0.1842, max_drawdown: -0.0831, color: '#c2410c', method: 'LGBM' },
+      { tag: 'naive', category: 'baseline', is_baseline: true, ic: 0, rank_ic: 0, total_return: 0.115, max_drawdown: -0.16, color: '#64748b', method: 'Naive' },
     ]
     const fetchSpy = vi.fn().mockResolvedValue(resp({ note: '示意', items }))
     vi.stubGlobal('fetch', fetchSpy)
@@ -225,8 +225,29 @@ describe('catalog 契约：$tr 特征与 ATR 预设（前端动态渲染的真�
     const naive = d.items.find((x: any) => x.tag === 'naive')
     expect(naive.is_baseline).toBe(true)
     expect(naive.category).toBe('baseline')
+    // 三项指标齐全：IC / 总收益率 / 最大回撤；回撤恒为负
+    for (const it of d.items) {
+      expect(typeof it.ic).toBe('number')
+      expect(typeof it.total_return).toBe('number')
+      expect(it.max_drawdown).toBeLessThanOrEqual(0)
+    }
     // 图表应只画 ic>0 的有信号方法
     expect(d.items.filter((x: any) => x.tag !== 'naive')).toHaveLength(2)
+  })
+
+  it('poolDetail 透传真实收益/回撤指标，供详情页展示', async () => {
+    const detail = {
+      name: 'rl_pool.json', kind: 'pool', method: 'single_asset_rl', best_ic: 0.1345,
+      trade_metrics: { total_return: 0.31, max_drawdown: -0.12, sharpe: 1.4, annual_return: 0.29 },
+      rows: [],
+    }
+    const fetchSpy = vi.fn().mockResolvedValue(resp(detail))
+    vi.stubGlobal('fetch', fetchSpy)
+    const d = await api.poolDetail('/some/path')
+    expect(d.trade_metrics.total_return).toBeCloseTo(0.31)
+    expect(d.trade_metrics.max_drawdown).toBeCloseTo(-0.12)
+    const [url] = fetchSpy.mock.calls[0]
+    expect(url).toContain('/api/pool/detail?path=')
   })
 
   it('catalog 原样透传 158 条 Alpha158 预设，前端无需硬编码', async () => {

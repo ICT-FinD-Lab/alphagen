@@ -98,14 +98,21 @@ export default function Overview() {
   // 只有挖掘因子池的 best_ic 才是样本外 IC；两类基线口径不同
   // （Alpha158+LGBM 用 oos_ic、Naive 用年化收益），必须排除后再取 max，避免混口径误读。
   const icPools = pools.filter((p) => (p.kind === "pool" || p.demo) && typeof p.best_ic === "number")
-  const bestIc = icPools.length ? Math.max(...icPools.map((p) => p.best_ic)) : 0
+  const bestPool = icPools.length ? icPools.reduce((a, b) => (b.best_ic > a.best_ic ? b : a)) : null
+  const bestIc = bestPool ? bestPool.best_ic : 0
+  // 收益/回撤取最佳池的真实落盘值（旧产物无字段则显示「—」，绝不编造）。
+  const fmtPct = (v: any) => (typeof v === "number" ? `${(v * 100).toFixed(1)}%` : "—")
+  const bestRet = bestPool?.total_return
+  const bestMdd = bestPool?.max_drawdown
 
   return (
     <div className="space-y-6">
       {/* KPI 卡片 */}
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
         <KpiCard title="已保存因子池" value={status?.stats?.saved_pools ?? pools.length} trend="含挖掘池与基线产物" icon={Layers3} color="#7c3aed" />
         <KpiCard title="最佳因子池 IC" value={bestIc ? bestIc.toFixed(4) : "—"} trend="样本外 · 仅挖掘池" icon={TrendingUp} color="#2563eb" />
+        <KpiCard title="最佳池总收益率" value={<span className={typeof bestRet === "number" && bestRet >= 0 ? "text-red-600" : "text-emerald-600"}>{fmtPct(bestRet)}</span>} trend="样本外 · 真实落盘" icon={TrendingUp} color="#dc2626" />
+        <KpiCard title="最佳池最大回撤" value={fmtPct(bestMdd)} trend="样本外 · 越小越好" icon={ArrowDownRight} color="#64748b" />
         <KpiCard title="训练任务" value={tasks.length} trend={`${running} 个运行中`} icon={FlaskConical} color="#0891b2" />
         <KpiCard title="数据集" value={dataCount} trend="本地 OHLCV" icon={Database} color="#ea580c" />
       </div>

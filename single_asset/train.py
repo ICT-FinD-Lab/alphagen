@@ -72,8 +72,15 @@ class EvalCallback(BaseCallback):
         # 因子池 JSON 很轻（几 KB），每个 rollout 都写，保留完整快照；
         # 完整 PPO 模型较大（含优化器状态），按 save_freq 降频保存以减少 I/O。
         path = os.path.join(self.save_path, f"{self.num_timesteps}_steps")
+        # 用样本外组合信号落盘真实收益/回撤，使 RL 与其它方法在方法对比中同口径可比。
+        from single_asset.trade_metrics import pool_backtest_metrics
+        saved = pool.to_json_dict()
+        saved["trade_metrics"] = pool_backtest_metrics(
+            pool, self.test_calculators[0] if self.test_calculators else self.env_core.pool.calculator
+        )
+        saved["method"] = "single_asset_rl"
         with open(f"{path}_pool.json", "w") as f:
-            json.dump(pool.to_json_dict(), f, indent=2, default=str)
+            json.dump(saved, f, indent=2, default=str)
         if self._rollout_cnt % self.save_freq == 0:
             self.model.save(path)
 

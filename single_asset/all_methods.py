@@ -227,9 +227,16 @@ def main(argv=None):
     result["elapsed_sec"] = round(time.time() - t0, 2)
     os.makedirs(args.save_dir, exist_ok=True)
     out_path = os.path.join(args.save_dir, f"{args.method}_pool.json")
+    # 用样本外组合信号落盘真实收益/回撤，使 GP/LLM 与 RL/LGBM/Naive 在方法对比中同口径可比。
+    from single_asset.trade_metrics import pool_backtest_metrics
+    saved = ctx.pool.to_json_dict()
+    # 交易口径与回测页默认一致（z_clip=3 / 双边各 0.0015 / ann=252），见 trade_metrics。
+    saved["trade_metrics"] = pool_backtest_metrics(ctx.pool, ctx.calc_test)
+    saved["method"] = args.method
     with open(out_path, "w") as f:
-        json.dump(ctx.pool.to_json_dict(), f, indent=2, default=str)
+        json.dump(saved, f, indent=2, default=str)
     result["pool_path"] = out_path
+    result["trade_metrics"] = saved["trade_metrics"]
     print("[RESULT_JSON] " + json.dumps(result, ensure_ascii=False))
     return result
 

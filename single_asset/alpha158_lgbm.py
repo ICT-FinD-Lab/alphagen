@@ -230,6 +230,10 @@ def run_single_lgbm(
         torch.as_tensor(oos_ic_series(pred_oos, y_oos, ic_period), dtype=torch.float64)
     )
 
+    # 用样本外预测作信号、样本外真实收益作 ret，落盘与回测页同口径的收益/回撤。
+    from single_asset.trade_metrics import signal_to_metrics
+    trade_metrics = signal_to_metrics(np.asarray(pred_oos).reshape(-1), np.asarray(y_oos).reshape(-1))
+
     result = {
         "method": "alpha158_lgbm",
         "model": "LightGBM",
@@ -244,6 +248,7 @@ def run_single_lgbm(
         "oos_rank_ic": round(float(oos_rank_ic), 6),
         "oos_icir": round(float(oos_icir), 6),
         "oos_nw_t": round(float(tstat), 4),
+        "trade_metrics": trade_metrics,
         "top_features": _importance(model, feature_names),
         "lgbm_params": {
             "num_leaves": num_leaves, "learning_rate": learning_rate,
